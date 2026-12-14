@@ -29,7 +29,7 @@ h1 { font-size:19px; margin:0; font-weight:700; }
 .pill { font-size:13px; padding:3px 9px; border-radius:999px; background:var(--card); color:var(--sub); }
 .pill b { color:var(--text); }
 .pill.ask b { color:#fca5a5; } .pill.done b { color:#fcd34d; } .pill.busy b { color:#93c5fd; }
-.limits { display:flex; gap:14px; margin-left:auto; align-items:center; }
+.limits { display:flex; flex:1 1 100%; flex-wrap:wrap; gap:6px 18px; align-items:center; }  /* own line, left-aligned: with CPU added it no longer fits beside the title */
 .lim { font-size:12px; color:var(--sub); min-width:150px; }
 .lim .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:3px; }
 .lim .bar i { display:block; height:100%; background:var(--ok); }
