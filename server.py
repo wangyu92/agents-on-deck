@@ -301,6 +301,28 @@ def nas_memory():
             "swapPct": round((st - m.get("SwapFree", 0)) * 100 / st) if st else 0}
 
 
+_CPU = {"prev": None, "pct": None}
+
+
+def nas_cpu():
+    """Host CPU use since the last call (Linux /proc/stat, which shows the host inside the container too),
+    plus the 1-minute load average and core count."""
+    try:
+        with open("/proc/stat") as fh:
+            v = [int(x) for x in fh.readline().split()[1:]]
+        with open("/proc/loadavg") as fh:
+            load = float(fh.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    idle, total, now = v[3] + (v[4] if len(v) > 4 else 0), sum(v[:8]), time.time()  # idle includes iowait
+    prev = _CPU["prev"]
+    if prev is None or now - prev[2] >= 2:  # a gap under 2 s is too short to be a fair reading
+        if prev and total > prev[1]:
+            _CPU["pct"] = round(100 * (1 - (idle - prev[0]) / (total - prev[1])))
+        _CPU["prev"] = (idle, total, now)
+    return {"pct": _CPU["pct"], "load": round(load, 1), "cores": os.cpu_count()}
+
+
 def _ms(v):
     if isinstance(v, (int, float)):
         return v
@@ -444,7 +466,7 @@ def snapshot():
         ui_ver = int(os.path.getmtime(os.path.join(HERE, "index.html")))
     except OSError:
         ui_ver = None
-    return {"now": int(time.time() * 1000), "limits": limits, "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "tokensToday": TOK.today()}
+    return {"now": int(time.time() * 1000), "limits": limits, "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "tokensToday": TOK.today()}
 
 
 _SNAP_LOCK = threading.Lock()
