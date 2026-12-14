@@ -447,6 +447,21 @@ def snapshot():
     return {"now": int(time.time() * 1000), "limits": limits, "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "tokensToday": TOK.today()}
 
 
+_SNAP_LOCK = threading.Lock()
+_SNAP = [0.0, b""]
+
+
+def snapshot_json():
+    """One snapshot shared by every request in the same second or so. Without this, a slow NAS lets
+    polls from several screens pile up: each one rebuilds the snapshot, they queue behind each other,
+    and the browsers give up waiting."""
+    with _SNAP_LOCK:  # requests that arrive while one is being built wait for it instead of building their own
+        if time.time() - _SNAP[0] > 1.5:
+            _SNAP[1] = json.dumps(snapshot(), ensure_ascii=False).encode("utf-8")
+            _SNAP[0] = time.time()
+        return _SNAP[1]
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -501,7 +516,7 @@ class H(BaseHTTPRequestHandler):
             if bad:
                 return self._send(bad[0], bad[1], "text/plain")
         if path == "/api/sessions":
-            self._send(200, json.dumps(snapshot(), ensure_ascii=False), "application/json; charset=utf-8")
+            self._send(200, snapshot_json(), "application/json; charset=utf-8")
         elif path == "/api/chat":  # recent messages of one live session, for the chat view
             from urllib.parse import parse_qs
             sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]

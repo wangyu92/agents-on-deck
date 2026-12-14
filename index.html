@@ -535,11 +535,21 @@ function chime(kind) {
 const REMIND_MS = CFG.remindMin * 60000;  // chime again this often while a session still needs you (0 = once)
 let lastAskChime = 0;
 
+let ticking = false, lastOk = Date.now();
 async function tick() {
+  if (ticking) return;  // never stack requests: on a slow server they would queue up and all time out together
+  ticking = true;
+  try { await tickOnce(); } finally { ticking = false; }
+}
+
+async function tickOnce() {
   const foot = document.getElementById("foot");
   if (document.getElementById("keybox").classList.contains("on")) return;  // do not poll while the key box is open
   try {
-    const r = await fetch("/api/sessions", {cache: "no-store", headers: {"X-CCB-Key": ccbKey}});
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
+    let r;
+    try { r = await fetch("/api/sessions", {cache: "no-store", headers: {"X-CCB-Key": ccbKey}, signal: ctl.signal}); }
+    finally { clearTimeout(timer); }
     if (r.status === 401) { document.getElementById("keybox").classList.add("on"); foot.textContent = T.keyReq; return; }
     if (r.status === 429) { foot.className = "bad"; foot.textContent = T.blocked; return; }
     const d = await r.json();
@@ -603,7 +613,9 @@ async function tick() {
     if (warn) foot.className = "bad";
     foot.textContent = warn + T.updated + t.getHours() + ":" + String(t.getMinutes()).padStart(2, "0") + ":" + String(t.getSeconds()).padStart(2, "0");
     document.title = (ask.length + done.length ? "(" + (ask.length + done.length) + ") " : "") + T.tabTitle;
+    lastOk = Date.now();
   } catch (e) {
+    if (Date.now() - lastOk < 15000) return;  // one slow or dropped poll is not worth a warning
     foot.className = "bad";
     foot.textContent = T.lost;
   }
