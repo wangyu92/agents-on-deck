@@ -94,7 +94,7 @@ macOS의 Docker Desktop은 호스트 프로세스를 볼 수 없어 세션이 �
 CCB_AUTH=always python3 -I ~/cc-board/server.py
 ```
 
-메모리와 CPU 막대는 Linux `/proc`을 읽으므로 macOS에서는 빠집니다. 재부팅 뒤 자동 실행은 launchd나 systemd에 직접 등록합니다.
+메모리와 CPU 막대는 Linux `/proc`을 읽으므로 macOS에서는 빠집니다. 디스크 막대는 `~/.claude`가 있는 디스크의 사용량입니다. 재부팅 뒤 자동 실행은 launchd나 systemd에 직접 등록합니다.
 
 ## 데이터 출처
 

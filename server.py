@@ -6,7 +6,7 @@ It merges three data sources.
 2. ~/.cache/cc-board/*.json   : copies of the statusline JSON (context %, cost, plan limits, model, effort)
 3. ~/.claude/projects/*/<id>.jsonl : end of the transcript (summary, last prompt, running tool, last reply)
 """
-import glob, hmac, json, os, re, secrets, sys, threading, time
+import glob, hmac, json, os, re, secrets, shutil, sys, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # find sibling modules even under python -I
@@ -301,6 +301,17 @@ def nas_memory():
             "swapPct": round((st - m.get("SwapFree", 0)) * 100 / st) if st else 0}
 
 
+def host_disk():
+    """Use of the disk that holds ~/.claude. The folder is a bind mount, so the container sees the host's numbers."""
+    try:
+        d = shutil.disk_usage(os.path.join(HOME, ".claude"))
+    except OSError:
+        return None
+    if not d.used + d.free:
+        return None
+    return {"pct": round(d.used * 100 / (d.used + d.free)), "freeGB": round(d.free / 1073741824, 1)}
+
+
 _CPU = {"prev": None, "pct": None}
 
 
@@ -466,7 +477,7 @@ def snapshot():
         ui_ver = int(os.path.getmtime(os.path.join(HERE, "index.html")))
     except OSError:
         ui_ver = None
-    return {"now": int(time.time() * 1000), "limits": limits, "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "tokensToday": TOK.today()}
+    return {"now": int(time.time() * 1000), "limits": limits, "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today()}
 
 
 _SNAP_LOCK = threading.Lock()

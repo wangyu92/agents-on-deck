@@ -94,7 +94,7 @@ Docker Desktop on macOS cannot see host processes, so every session would look d
 CCB_AUTH=always python3 -I ~/cc-board/server.py
 ```
 
-The memory and CPU bars read Linux `/proc`, so they are missing on macOS. Start-on-boot is up to you (launchd or systemd). This has been tested on Linux only, not yet on macOS.
+The memory and CPU bars read Linux `/proc`, so they are missing on macOS. The disk bar shows the disk that holds `~/.claude`. Start-on-boot is up to you (launchd or systemd). This has been tested on Linux only, not yet on macOS.
 
 ## Where the data comes from
 

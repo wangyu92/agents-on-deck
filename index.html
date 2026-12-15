@@ -283,7 +283,7 @@ const I18N = {
     lim5: "5-hour limit", lim7: "Weekly limit", days: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
     runsOut: (t, short) => "runs out ~" + t, atHour: (d, h) => d + " " + h + ":00",
     resetIn: x => "resets in " + x, resetOn: (m, d) => "resets " + m + "/" + d,
-    mem: (p, s) => "Memory " + p + "%, swap " + s + "%", cpu: (p, l, c) => "CPU " + p + "%, load " + l + " / " + c + " cores", api: (b, t) => "API balance $" + b + ", today $" + t, today: "Today ",
+    mem: (p, s) => "Memory " + p + "%, swap " + s + "%", cpu: (p, l, c) => "CPU " + p + "%, load " + l + " / " + c + " cores", disk: (p, f) => "Disk " + p + "%, " + f + " free", api: (b, t) => "API balance $" + b + ", today $" + t, today: "Today ",
     pills: ["Ask", "Done", "Busy", "Agents", "All"],
     secAsk: "Needs you", secDone: "Just finished", secBusy: "Working", secRest: "Idle, last {h}h", secOld: "Idle, older",
     keyReq: "Access key required", blocked: "Too many wrong keys, blocked for 15 minutes",
@@ -304,7 +304,7 @@ const I18N = {
     lim5: "5시간 한도", lim7: "주간 한도", days: ["일", "월", "화", "수", "목", "금", "토"],
     runsOut: t => t + " 소진 예상", atHour: (d, h) => d + " " + h + "시",
     resetIn: x => x + " 뒤 초기화", resetOn: (m, d) => m + "/" + d + " 초기화",
-    mem: (p, s) => "메모리 " + p + "%, 스왑 " + s + "%", cpu: (p, l, c) => "CPU " + p + "%, 부하 " + l + " / 코어 " + c, api: (b, t) => "API 잔액 $" + b + ", 오늘 $" + t, today: "오늘 ",
+    mem: (p, s) => "메모리 " + p + "%, 스왑 " + s + "%", cpu: (p, l, c) => "CPU " + p + "%, 부하 " + l + " / 코어 " + c, disk: (p, f) => "디스크 " + p + "%, 여유 " + f, api: (b, t) => "API 잔액 $" + b + ", 오늘 $" + t, today: "오늘 ",
     pills: ["확인", "끝남", "작업", "에이전트", "전체"],
     secAsk: "확인 필요", secDone: "방금 끝남", secBusy: "작업 중", secRest: "쉬는 중, {h}시간 안", secOld: "쉬는 중, {h}시간 넘음",
     keyReq: "접속 키 필요", blocked: "키를 여러 번 틀려 15분 동안 접속이 차단되었습니다",
@@ -600,6 +600,13 @@ async function tickOnce() {
       m.append(el("div", "", T.cpu(d.cpu.pct, d.cpu.load, d.cpu.cores)));
       const bar = el("div", "bar"), i = el("i"); i.style.width = Math.min(100, d.cpu.pct) + "%";
       if (d.cpu.pct >= 90) i.style.background = "var(--ask)"; else if (d.cpu.pct >= 70) i.style.background = "var(--done)";
+      bar.append(i); m.append(bar); lim.append(m);
+    }
+    if (d.disk) {  // the disk that holds the session logs
+      const m = el("div", "lim"), g = d.disk.freeGB;
+      m.append(el("div", "", T.disk(d.disk.pct, g >= 1024 ? (g / 1024).toFixed(1) + "TB" : Math.round(g) + "GB")));
+      const bar = el("div", "bar"), i = el("i"); i.style.width = Math.min(100, d.disk.pct) + "%";
+      if (d.disk.pct >= 90) i.style.background = "var(--ask)"; else if (d.disk.pct >= 80) i.style.background = "var(--done)";
       bar.append(i); m.append(bar); lim.append(m);
     }
     if (d.api && typeof d.api.balance === "number") {  // estimated balance of the API key used for summaries
