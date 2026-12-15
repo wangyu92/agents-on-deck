@@ -142,10 +142,14 @@ def conversation(path, limit=60):
     out = []
     for d in _tail_lines(path):
         t = d.get("type")
+        a = d.get("attachment")
+        if t == "attachment" and isinstance(a, dict) and a.get("type") == "queued_command" and a.get("commandMode") == "prompt":
+            # a message the user sent while Claude was working is stored as an attachment, not as a user entry
+            t, c = "user", a.get("prompt")
+        else:
+            c = (d.get("message") or {}).get("content")
         if t not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta"):
             continue
-        m = d.get("message") or {}
-        c = m.get("content")
         at = d.get("timestamp")
         if t == "user":
             if isinstance(c, str):

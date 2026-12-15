@@ -15,7 +15,7 @@ Dark mode: [docs/screenshot-dark.png](docs/screenshot-dark.png). All sessions in
 - Cards show the session name, the running tool, a one-line summary, the last prompt, the permission mode, context %, model and effort, cost and tokens, memory, and the number of running subagents.
 - The header shows counts, today's tokens, 5-hour and weekly limit bars (with when you would run out at the current pace), sound, and keep-awake.
 - Tapping a card opens that session on claude.ai/code (for remote sessions).
-- The Chat button shows the flow of the session: each request and its result as two short lines (the last 40, when summaries are on). The Messages button switches to the recent messages themselves (prompts, replies, tool calls). Each request is summarized once with the Claude API and cached in `~/.cache/cc-board/flows.json`; a running request is summarized after it ends. The server summarizes the requests of all live sessions ahead of time (checking every 20 seconds), so the view usually opens with summaries ready. Both views are read-only and update live. You still send messages from Claude itself. This shows full message text, so keep the access key on.
+- The Chat button shows the flow of the session: each request and its result as two short lines (the last 40, when summaries are on). The Messages button switches to the recent messages themselves (prompts, replies, tool calls). Each request is summarized once with the Claude API and cached in `~/.cache/cc-board/flows.json`; a running request is summarized after it ends. The server summarizes the requests of all live sessions ahead of time (checking every 20 seconds), so the view usually opens with summaries ready. Both views update live. With `CCB_SEND` on, the Messages view also has a box for sending a message to the session (below). This shows full message text, so keep the access key on.
 - Text stays the same size; when the sessions do not fit, the page scrolls. Dark mode follows the device.
 
 ## Requirements
@@ -73,6 +73,22 @@ The board shows parts of your prompts and replies, so do not leave it open witho
 - For viewing from a tablet, a private network such as Tailscale works well. In userspace mode, Tailscale hands tailnet connections to localhost, so `local` opens them without a key.
 - To publish it, put an HTTPS reverse proxy in front and make sure the proxy sets `X-Real-IP` or `X-Forwarded-For`. Keep-awake (Wake Lock) only works over HTTPS.
 - If you bind `CCB_HOST=0.0.0.0` on a LAN, keep `always`.
+
+## Sending messages (optional, off by default)
+
+Set `CCB_SEND` in `.env` and run `./start.sh`. The Messages view then has a box at the bottom. The server types the text into the session's tmux pane and presses Enter, so it only works for sessions started inside tmux.
+
+| `CCB_SEND` | Behavior |
+| --- | --- |
+| `off` | No box (default) |
+| `local` | Only direct connections, not ones through a reverse proxy |
+| `on` | Anyone with the access key |
+
+**The session acts on whatever it receives, so with `on` the access key is enough to run commands as you on this machine.** Turn it on only if you accept that. Sending always asks for the key, even where `CCB_AUTH` lets a device view without one.
+
+- A message sent while Claude is working waits in Claude Code's queue, the same as typing in the terminal.
+- If the session is waiting for a permission or an answer, the message is refused, because Enter would pick one of the options.
+- Text already typed but not sent in that terminal goes out together with your message.
 
 ## Summaries (optional)
 

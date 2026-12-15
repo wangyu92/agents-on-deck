@@ -6,7 +6,7 @@ It merges three data sources.
 2. ~/.cache/cc-board/*.json   : copies of the statusline JSON (context %, cost, plan limits, model, effort)
 3. ~/.claude/projects/*/<id>.jsonl : end of the transcript (summary, last prompt, running tool, last reply)
 """
-import glob, hmac, json, os, re, secrets, shutil, sys, threading, time
+import glob, hmac, json, os, re, secrets, shutil, subprocess, sys, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # find sibling modules even under python -I
@@ -81,6 +81,11 @@ STATIC = {
 AUTH_MODE = os.environ.get("CCB_AUTH", "always").strip().lower()
 if AUTH_MODE not in ("always", "local", "off"):
     sys.exit("CCB_AUTH must be always, local, or off (got %r)" % AUTH_MODE)
+# Message box in the chat view: types text into a session's tmux pane. off (default) | local (only direct connections,
+# not through a reverse proxy) | on (anyone with the key). The session acts on the text, so keep it off unless needed.
+SEND_MODE = os.environ.get("CCB_SEND", "off").strip().lower()
+if SEND_MODE not in ("off", "local", "on"):
+    sys.exit("CCB_SEND must be off, local, or on (got %r)" % SEND_MODE)
 KEY_FILE = os.path.join(HOME, ".config", "cc-board", "key")
 FAIL_MAX, FAIL_WIN, BLOCK_SEC = 10, 600, 900
 _fails = {}    # ip -> [failure times]
@@ -418,6 +423,90 @@ def flow(sid, jp, busy):
     return out
 
 
+def _ppid(pid):
+    try:
+        with open("/proc/%d/stat" % pid) as fh:
+            return int(fh.read().rsplit(")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _descends(pid, target):
+    """True if pid is the pane's process or runs under it (claude is often started by a wrapper or shell)."""
+    for _ in range(6):
+        if pid == target:
+            return True
+        if pid <= 1:
+            return False
+        pid = _ppid(pid)
+    return False
+
+
+def _tmux_socket(pid):
+    """Path of the tmux socket the session runs in, taken from its own environment. In the container the host's
+    folders are reached through /proc/<pid>/root, so no socket folder has to be mounted."""
+    try:
+        with open("/proc/%d/environ" % pid, "rb") as fh:
+            env = dict(x.split(b"=", 1) for x in fh.read().split(b"\0") if b"=" in x)
+    except OSError:
+        return None
+    sock = env.get(b"TMUX", b"").decode("utf-8", "replace").split(",")[0]
+    if not sock.startswith("/"):
+        return None
+    for path in ("/proc/%d/root%s" % (pid, sock), sock):
+        if os.path.exists(path):
+            return path
+    return None
+
+
+_SEND_LOCK = threading.Lock()
+_send_at = {}
+
+
+def send_text(sid, text):
+    """Type text into the tmux pane of session sid and press Enter. Returns (status, code word for the screen)."""
+    text = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+    text = "".join(c for c in text if c == "\n" or c.isprintable() or c in "\u200d\ufe0f").strip()  # no control keys
+    if not text or len(text) > 4000:
+        return 400, "length"
+    d = next((x for x in map(_load, glob.glob(os.path.join(SESS_DIR, "*.json")))
+              if x and x.get("sessionId") == sid and isinstance(x.get("pid"), int) and alive(x["pid"])), None)
+    if not d:
+        return 404, "gone"
+    if d.get("waitingFor") or d.get("status") == "waiting":
+        return 409, "waiting"  # a permission prompt or question is open: Enter would pick one of its options
+    pane = re.search(r"(%\d+)$", str(d.get("tmux") or ""))
+    sock = _tmux_socket(d["pid"]) if pane else None
+    if not sock:
+        return 409, "notmux"
+    pane = pane.group(1)
+
+    def tmux(*a):
+        return subprocess.run(["tmux", "-S", sock, *a], capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+
+    with _SEND_LOCK:
+        if time.time() - _send_at.get(sid, 0) < 1:
+            return 429, "fast"
+        try:
+            pane_pid, mode = tmux("display-message", "-p", "-t", pane, "#{pane_pid} #{pane_in_mode}").split()
+            if not _descends(d["pid"], int(pane_pid)):  # pane ids are reused after a pane closes
+                return 409, "notmux"
+            if mode != "0":  # scrolled back: keys would go to copy mode instead of the session
+                tmux("send-keys", "-t", pane, "-X", "cancel")
+            for i, line in enumerate(text.split("\n")):
+                if i:
+                    tmux("send-keys", "-t", pane, "C-j")  # a new line inside Claude Code's input box
+                if line:
+                    tmux("send-keys", "-t", pane, "-l", "--", line)
+            time.sleep(0.3)  # let the input box take the text before Enter
+            tmux("send-keys", "-t", pane, "Enter")
+        except (subprocess.SubprocessError, OSError, ValueError) as e:
+            print("send:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
+            return 500, "tmux"
+        _send_at[sid] = time.time()
+    return 200, "sent"
+
+
 def snapshot():
     out, limits, limits_at = [], None, 0
     for f in glob.glob(os.path.join(SL_DIR, "*.json")):
@@ -508,12 +597,12 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
-    def _auth(self):
-        """Check the access key. Returns None to allow, otherwise (status, message)."""
-        if AUTH_MODE == "off":
+    def _auth(self, always=False):
+        """Check the access key. Returns None to allow, otherwise (status, message). always: no exemptions."""
+        if AUTH_MODE == "off" and not always:
             return None
         fwd = self.headers.get("X-Real-IP") or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-        if AUTH_MODE == "local" and not fwd and self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+        if AUTH_MODE == "local" and not always and not fwd and self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
             return None
         ip = fwd or self.client_address[0]
         now = time.time()
@@ -542,6 +631,36 @@ class H(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
+    def _can_send(self):
+        if SEND_MODE != "local":
+            return SEND_MODE == "on"
+        fwd = self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For")
+        return not fwd and self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def do_POST(self):
+        if self.path.split("?", 1)[0] != "/api/send":
+            return self._send(404, "not found", "text/plain")
+        bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
+        if bad:
+            return self._send(bad[0], bad[1], "text/plain")
+        if not self._can_send():
+            return self._send(403, "off", "text/plain")
+        # Block cross-site posts: JSON only (forces a CORS preflight, which this server never approves) and same origin
+        origin = self.headers.get("Origin", "")
+        if not self.headers.get("Content-Type", "").startswith("application/json") or \
+                (origin and origin.split("://", 1)[-1] != self.headers.get("Host", "")):
+            return self._send(403, "origin", "text/plain")
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            if not 0 < n <= 40000:
+                return self._send(400, "length", "text/plain")
+            req = json.loads(self.rfile.read(n))
+            sid, text = str(req["id"]), str(req["text"])
+        except (ValueError, KeyError, TypeError, OSError):
+            return self._send(400, "bad json", "text/plain")
+        code, msg = send_text(sid, text)
+        self._send(code, msg, "text/plain")
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/"):
@@ -556,7 +675,7 @@ class H(BaseHTTPRequestHandler):
             jp = _find_jsonl(sid) if _SID.match(sid) and sid in _live_ids() else None
             if not jp:
                 return self._send(404, "session not found", "text/plain")
-            self._send(200, json.dumps({"messages": transcript.conversation(jp)}, ensure_ascii=False), "application/json; charset=utf-8")
+            self._send(200, json.dumps({"messages": transcript.conversation(jp), "canSend": self._can_send()}, ensure_ascii=False), "application/json; charset=utf-8")
         elif path == "/api/flow":  # the session as summarized request/result pairs, for the chat view
             from urllib.parse import parse_qs
             sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]
@@ -579,7 +698,7 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     srv = ThreadingHTTPServer((HOST, PORT), H)
-    print("cc-board on http://%s:%d (auth=%s, lang=%s)" % (HOST, PORT, AUTH_MODE, LANG), flush=True)
+    print("cc-board on http://%s:%d (auth=%s, lang=%s, send=%s)" % (HOST, PORT, AUTH_MODE, LANG, SEND_MODE), flush=True)
     threading.Thread(target=_load_summarizer, daemon=True).start()
     threading.Thread(target=_prewarm_flows, daemon=True).start()
     srv.serve_forever()
