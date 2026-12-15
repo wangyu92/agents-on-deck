@@ -221,8 +221,8 @@ def _find_jsonl(sid):
         return p
     hits = glob.glob(os.path.join(PROJ_DIR, "*", sid + ".jsonl"))
     if hits:
-        _jsonl_path[sid] = hits[0]
-        return hits[0]
+        _jsonl_path[sid] = os.path.realpath(hits[0])  # one name per file, even if a project folder is also a symlink
+        return _jsonl_path[sid]
     return None
 
 
@@ -671,11 +671,18 @@ class H(BaseHTTPRequestHandler):
             self._send(200, snapshot_json(), "application/json; charset=utf-8")
         elif path == "/api/chat":  # recent messages of one live session, for the chat view
             from urllib.parse import parse_qs
-            sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]
+            q = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            sid = q.get("id", [""])[0]
             jp = _find_jsonl(sid) if _SID.match(sid) and sid in _live_ids() else None
             if not jp:
                 return self._send(404, "session not found", "text/plain")
-            self._send(200, json.dumps({"messages": transcript.conversation(jp), "canSend": self._can_send()}, ensure_ascii=False), "application/json; charset=utf-8")
+            n = q.get("n", ["40"])[0]
+            d = transcript.conversation(jp, min(1000, max(1, int(n))) if n.isdecimal() else 40)
+            ms = d["messages"]
+            sig = "%d-%s-%s-%s-%d" % (len(ms), ms[0]["k"] if ms else "", ms[-1]["k"] if ms else "", ms[-1].get("n", "") if ms else "", d["more"])
+            if q.get("sig", [""])[0] == sig:  # nothing new: do not send the whole chat again every few seconds
+                d = {"same": True}
+            self._send(200, json.dumps({**d, "sig": sig, "canSend": self._can_send()}, ensure_ascii=False), "application/json; charset=utf-8")
         elif path == "/api/flow":  # the session as summarized request/result pairs, for the chat view
             from urllib.parse import parse_qs
             sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]

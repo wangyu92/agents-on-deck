@@ -1,5 +1,5 @@
 """Read the end of a session transcript (jsonl) and extract what the board shows."""
-import json, os, re, threading
+import json, os, re, threading, time
 
 TAIL_BYTES = 1_500_000
 
@@ -136,46 +136,133 @@ def _is_command(text):
     return t.startswith("<command-") or t.startswith("<local-command") or t.startswith("<system-reminder>")
 
 
-def conversation(path, limit=60):
-    """Recent messages for the chat view: [{"role": "user"|"assistant"|"tool", "text", "at"}].
-    Prompts, Claude's text replies, and one-line tool labels; tool results and system entries are left out."""
-    out = []
-    for d in _tail_lines(path):
-        t = d.get("type")
-        a = d.get("attachment")
-        if t == "attachment" and isinstance(a, dict) and a.get("type") == "queued_command" and a.get("commandMode") == "prompt":
-            # a message the user sent while Claude was working is stored as an attachment, not as a user entry
-            t, c = "user", a.get("prompt")
-        else:
-            c = (d.get("message") or {}).get("content")
-        if t not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta"):
-            continue
-        at = d.get("timestamp")
-        if t == "user":
-            if isinstance(c, str):
-                texts = [c]
-            elif isinstance(c, list) and not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
-                texts = [b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text"]
-            else:
-                continue
-            text = "\n".join(x for x in texts if x and not _is_command(x)).strip()
-            if text:
-                out.append({"role": "user", "text": text[:6000], "at": at})
-        else:
-            for b in c if isinstance(c, list) else []:
-                if not isinstance(b, dict):
-                    continue
-                if b.get("type") == "text" and b.get("text", "").strip():
-                    out.append({"role": "assistant", "text": b["text"][:12000], "at": at})
-                elif b.get("type") == "tool_use":
-                    label = _tool_label(b)
-                    if out and out[-1]["role"] == "tool":  # one line per run of tool calls
-                        out[-1]["text"] += " · " + label if len(out[-1]["text"]) < 400 else ""
-                        out[-1]["n"] = out[-1].get("n", 1) + 1
-                    else:
-                        out.append({"role": "tool", "text": label, "at": at, "n": 1})
-    return out[-limit:]
+_NOTE_SUM = re.compile(r"<summary>(.*?)</summary>", re.S)
+_CHAT = {}  # path -> {"start", "end": byte range already read, "items": [...], "lock"}
+_CHAT_LOCK = threading.Lock()
+_CHAT_BLOCK = 4_000_000
 
+
+def _chat_items(raw, off):
+    """Chat items of one transcript line: [{"k", "role": "user"|"assistant"|"tool"|"note", "text", "at"}].
+    "k" comes from the line's place in the file, so an item keeps the same key between requests."""
+    queued = b'"queued_command"' in raw
+    if b'"type":"tool_result"' in raw or not (queued or b'"type":"user"' in raw or b'"type":"assistant"' in raw):
+        return []  # tool results can be megabytes each: skip them without parsing
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return []
+    if d.get("isSidechain") or d.get("isMeta"):
+        return []
+    t, a, at, out = d.get("type"), d.get("attachment"), d.get("timestamp"), []
+    if t == "attachment" and isinstance(a, dict) and a.get("type") == "queued_command":
+        # a message sent while Claude was working is stored as an attachment, not as a user entry
+        t, c = "user", a.get("prompt")
+    else:
+        c = (d.get("message") or {}).get("content")
+
+    def add(role, text, **more):
+        out.append({"k": off * 16 + min(len(out), 15), "role": role, "text": text, "at": at, **more})
+
+    if t == "user":
+        if d.get("isCompactSummary"):
+            add("note", "", kind="compact")
+            return out
+        blocks = [{"type": "text", "text": c}] if isinstance(c, str) else [b for b in c or [] if isinstance(b, dict)]
+        texts = [b.get("text") or "" for b in blocks if b.get("type") == "text"]
+        images = sum(b.get("type") == "image" for b in blocks)
+        text = "\n".join(x for x in texts if x and not _is_command(x)).strip()
+        if text.startswith("<task-notification"):  # a background task reporting back, not the user
+            m = _NOTE_SUM.search(text)
+            add("note", _short(m.group(1), 200) if m else "", kind="task")
+        elif text.startswith("[Request interrupted"):
+            add("note", "", kind="stop")
+        elif text or images:
+            add("user", text[:6000], **({"images": images} if images else {}))
+    elif t == "assistant":
+        for b in c if isinstance(c, list) else []:
+            if isinstance(b, dict) and b.get("type") == "text" and b.get("text", "").strip():
+                add("assistant", b["text"][:12000])
+            elif isinstance(b, dict) and b.get("type") == "tool_use":
+                add("tool", _tool_label(b))
+    return out
+
+
+def _is_text(m):
+    return m["role"] in ("user", "assistant")
+
+
+def conversation(path, limit=40, seconds=3.0):
+    """The last `limit` messages for the chat view, with the tool calls and notices between them.
+    Returns {"messages": [...], "more": True if older ones exist}.
+
+    One turn can write many megabytes of tool results, so a fixed-size tail may hold only one message or none.
+    This reads backwards from the end until it has enough messages, remembers them, and later reads only new lines.
+    A very large file may need more than one call: each call stops after `seconds` and the next one goes on."""
+    with _CHAT_LOCK:
+        st = _CHAT.pop(path, None) or {"start": None, "end": 0, "items": [], "lock": threading.Lock()}
+        _CHAT[path] = st
+        for k in list(_CHAT)[:-30]:  # forget files not asked for in a while
+            del _CHAT[k]
+    with st["lock"], open(path, "rb") as fh:
+        size = os.fstat(fh.fileno()).st_size
+        if st["start"] is None or size < st["end"]:  # first time, or the file was replaced
+            st["items"], pos = [], size
+            while pos > 0:  # begin after the last complete line
+                step = min(65536, pos)
+                fh.seek(pos - step)
+                i = fh.read(step).rfind(b"\n")
+                if i >= 0:
+                    pos = pos - step + i + 1
+                    break
+                pos -= step
+            st["start"] = st["end"] = pos
+        fh.seek(st["end"])
+        for raw in fh:
+            if not raw.endswith(b"\n"):  # a line still being written is read next time
+                break
+            st["items"] += _chat_items(raw, st["end"])
+            st["end"] += len(raw)
+        have, stop, block = sum(map(_is_text, st["items"])), time.monotonic() + seconds, _CHAT_BLOCK
+        while st["start"] > 0 and have < limit and time.monotonic() < stop:
+            a = max(0, st["start"] - block)
+            fh.seek(a)
+            data = fh.read(st["start"] - a)
+            if a > 0:
+                i = data.find(b"\n") + 1
+                if i == 0 or i == len(data):  # one line longer than the block
+                    block *= 2
+                    continue
+                data, a = data[i:], a + i
+            block, off, older = _CHAT_BLOCK, a, []
+            for raw in data[:-1].split(b"\n"):
+                older += _chat_items(raw, off)
+                off += len(raw) + 1
+            st["items"][:0] = older
+            st["start"] = a
+            have += sum(map(_is_text, older))
+        if have > 1500:  # keep memory bounded when a session runs for days
+            drop = st["items"][:-3000]
+            if drop:
+                st["items"] = st["items"][-3000:]
+                st["start"] = st["items"][0]["k"] // 16
+        items, n, first = st["items"], 0, 0
+        for i in range(len(items) - 1, -1, -1):
+            if _is_text(items[i]):
+                n += 1
+                if n == limit:
+                    first = i
+                    break
+        more = first > 0 or st["start"] > 0
+        out = []
+        for m in items[first:]:
+            if m["role"] == "tool" and out and out[-1]["role"] == "tool":  # one line per run of tool calls
+                if len(out[-1]["text"]) < 1500:
+                    out[-1]["text"] += " · " + m["text"]
+                out[-1]["n"] += 1
+            else:
+                out.append(dict(m, n=1) if m["role"] == "tool" else dict(m))
+        return {"messages": out, "more": more}
 
 
 _TURNS_LOCK = threading.Lock()
@@ -201,16 +288,18 @@ def _turns(path, limit):
             if not raw.endswith(b"\n"):  # a line still being written is read next time
                 break
             st["off"] += len(raw)
-            if b'"type":"tool_result"' in raw or not (b'"type":"user"' in raw or b'"type":"assistant"' in raw):
+            if b'"type":"tool_result"' in raw or not (
+                    b'"queued_command"' in raw or b'"type":"user"' in raw or b'"type":"assistant"' in raw):
                 continue
             try:
                 d = json.loads(raw)
             except ValueError:
                 continue
-            t = d.get("type")
+            t, c, a = d.get("type"), (d.get("message") or {}).get("content"), d.get("attachment")
+            if t == "attachment" and isinstance(a, dict) and a.get("type") == "queued_command" and a.get("commandMode") == "prompt":
+                t, c = "user", a.get("prompt")  # sent while Claude was working
             if t not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta") or d.get("isCompactSummary"):
                 continue
-            c = (d.get("message") or {}).get("content")
             if t == "user":
                 if isinstance(c, str):
                     texts = [c]

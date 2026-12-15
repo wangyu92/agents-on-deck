@@ -37,7 +37,10 @@ class Tokens:
         self.want = {}    # session id -> main transcript path
         try:
             with open(self.path) as f:
-                self.files = json.load(f).get("files", {})
+                for p, st in json.load(f).get("files", {}).items():
+                    r = os.path.realpath(p)  # a project folder reached through a symlink must not count twice
+                    if r not in self.files or st["off"] > self.files[r]["off"]:
+                        self.files[r] = st
         except (OSError, ValueError):
             pass
         threading.Thread(target=self._loop, daemon=True).start()
