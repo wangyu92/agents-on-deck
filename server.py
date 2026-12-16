@@ -463,12 +463,53 @@ _SEND_LOCK = threading.Lock()
 _send_at = {}
 
 
-def send_text(sid, text):
+UP_DIR = os.path.join(SL_DIR, "uploads")  # pictures sent from the chat view; same path inside and outside the container
+UP_MAX = 10_000_000
+UP_DAYS = 7
+PICS_MAX = 6
+_PIC_NAME = re.compile(transcript.PIC_NAME)
+
+
+def save_picture(data):
+    """Store an uploaded picture. Returns its file name, or None if it is not a JPEG or PNG."""
+    ext = "jpg" if data[:3] == b"\xff\xd8\xff" else "png" if data[:8] == b"\x89PNG\r\n\x1a\n" else None
+    if not ext:
+        return None
+    os.makedirs(UP_DIR, mode=0o700, exist_ok=True)
+    name = "%s-%s.%s" % (time.strftime("%Y%m%d-%H%M%S"), os.urandom(8).hex(), ext)
+    with os.fdopen(os.open(os.path.join(UP_DIR, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
+        fh.write(data)
+    return name
+
+
+def _picture_path(name):
+    path = os.path.join(UP_DIR, name)
+    return path if _PIC_NAME.fullmatch(name) and os.path.isfile(path) else None
+
+
+def _clean_pictures():
+    """Delete pictures older than UP_DAYS, checked every hour."""
+    while True:
+        try:
+            for name in os.listdir(UP_DIR) if os.path.isdir(UP_DIR) else []:
+                path = os.path.join(UP_DIR, name)
+                if _PIC_NAME.fullmatch(name) and time.time() - os.path.getmtime(path) > UP_DAYS * 86400:
+                    os.remove(path)
+        except OSError as e:
+            print("pictures:", repr(e)[:200], flush=True)
+        time.sleep(3600)
+
+
+def send_text(sid, text, pics=()):
     """Type text into the tmux pane of session sid and press Enter. Returns (status, code word for the screen)."""
     text = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
     text = "".join(c for c in text if c == "\n" or c.isprintable() or c in "\u200d\ufe0f").strip()  # no control keys
-    if not text or len(text) > 4000:
+    if not (text or pics) or len(text) > 4000 or len(pics) > PICS_MAX:
         return 400, "length"
+    paths = [_picture_path(p) for p in pics]
+    if None in paths:
+        return 400, "nopic"
+    text = "\n".join(([text] if text else []) + [transcript.PIC_LINE + p for p in paths])
     d = next((x for x in map(_load, glob.glob(os.path.join(SESS_DIR, "*.json")))
               if x and x.get("sessionId") == sid and isinstance(x.get("pid"), int) and alive(x["pid"])), None)
     if not d:
@@ -638,27 +679,40 @@ class H(BaseHTTPRequestHandler):
         return not fwd and self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
     def do_POST(self):
-        if self.path.split("?", 1)[0] != "/api/send":
+        path = self.path.split("?", 1)[0]
+        if path not in ("/api/send", "/api/upload"):
             return self._send(404, "not found", "text/plain")
         bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
         if bad:
             return self._send(bad[0], bad[1], "text/plain")
         if not self._can_send():
             return self._send(403, "off", "text/plain")
-        # Block cross-site posts: JSON only (forces a CORS preflight, which this server never approves) and same origin
+        # Block cross-site posts: JSON or image only (forces a CORS preflight, which this server never approves) and same origin
         origin = self.headers.get("Origin", "")
-        if not self.headers.get("Content-Type", "").startswith("application/json") or \
+        if not self.headers.get("Content-Type", "").startswith("image/" if path == "/api/upload" else "application/json") or \
                 (origin and origin.split("://", 1)[-1] != self.headers.get("Host", "")):
             return self._send(403, "origin", "text/plain")
+        if path == "/api/upload":
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                if not 0 < n <= UP_MAX:
+                    return self._send(413, "big", "text/plain")
+                self.connection.settimeout(60)
+                data = self.rfile.read(n)
+                name = save_picture(data) if len(data) == n else None
+            except (ValueError, OSError) as e:
+                print("upload:", repr(e)[:200], flush=True)
+                return self._send(500, "upload", "text/plain")
+            return self._send(200, name, "text/plain") if name else self._send(415, "notpic", "text/plain")
         try:
             n = int(self.headers.get("Content-Length", "0"))
             if not 0 < n <= 40000:
                 return self._send(400, "length", "text/plain")
             req = json.loads(self.rfile.read(n))
-            sid, text = str(req["id"]), str(req["text"])
+            sid, text, pics = str(req["id"]), str(req["text"]), [str(p) for p in req.get("pics") or []]
         except (ValueError, KeyError, TypeError, OSError):
             return self._send(400, "bad json", "text/plain")
-        code, msg = send_text(sid, text)
+        code, msg = send_text(sid, text, pics)
         self._send(code, msg, "text/plain")
 
     def do_GET(self):
@@ -673,16 +727,22 @@ class H(BaseHTTPRequestHandler):
             from urllib.parse import parse_qs
             q = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
             sid = q.get("id", [""])[0]
-            jp = _find_jsonl(sid) if _SID.match(sid) and sid in _live_ids() else None
-            if not jp:
+            if not _SID.match(sid) or sid not in _live_ids():
                 return self._send(404, "session not found", "text/plain")
+            jp = _find_jsonl(sid)  # None until the first message of a new session
             n = q.get("n", ["40"])[0]
-            d = transcript.conversation(jp, min(1000, max(1, int(n))) if n.isdecimal() else 40)
+            d = transcript.conversation(jp, min(1000, max(1, int(n))) if n.isdecimal() else 40) if jp else {"messages": [], "more": False}
             ms = d["messages"]
             sig = "%d-%s-%s-%s-%d" % (len(ms), ms[0]["k"] if ms else "", ms[-1]["k"] if ms else "", ms[-1].get("n", "") if ms else "", d["more"])
             if q.get("sig", [""])[0] == sig:  # nothing new: do not send the whole chat again every few seconds
                 d = {"same": True}
             self._send(200, json.dumps({**d, "sig": sig, "canSend": self._can_send()}, ensure_ascii=False), "application/json; charset=utf-8")
+        elif path.startswith("/api/pic/"):  # a picture sent from the board
+            pic = _picture_path(path[len("/api/pic/"):])
+            if not pic:
+                return self._send(404, "not found", "text/plain")
+            with open(pic, "rb") as fh:
+                self._send(200, fh.read(), "image/png" if pic.endswith("png") else "image/jpeg")
         elif path == "/api/flow":  # the session as summarized request/result pairs, for the chat view
             from urllib.parse import parse_qs
             sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]
@@ -708,4 +768,5 @@ if __name__ == "__main__":
     print("cc-board on http://%s:%d (auth=%s, lang=%s, send=%s)" % (HOST, PORT, AUTH_MODE, LANG, SEND_MODE), flush=True)
     threading.Thread(target=_load_summarizer, daemon=True).start()
     threading.Thread(target=_prewarm_flows, daemon=True).start()
+    threading.Thread(target=_clean_pictures, daemon=True).start()
     srv.serve_forever()

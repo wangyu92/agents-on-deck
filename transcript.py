@@ -45,6 +45,18 @@ def _tool_label(block):
     return name
 
 
+# Pictures sent from the board: the message carries one such line per picture, with the path of the saved file
+PIC_LINE = "Attached image: "
+PIC_NAME = r"\d{8}-\d{6}-[0-9a-f]{16}\.(?:jpg|png)"
+_PIC = re.compile(r"^" + PIC_LINE + r"/[^\n]*/cc-board/uploads/(" + PIC_NAME + r")[ \t]*$\n?", re.M)
+_PIC_LOOSE = re.compile(PIC_LINE + r"/\S*")  # also matches a path that was cut short
+_PIC_WORD = "(사진)" if os.environ.get("CCB_LANG", "").strip().lower().startswith("ko") else "(picture)"
+
+
+def _no_paths(text):
+    return _PIC_LOOSE.sub(_PIC_WORD, text)
+
+
 def summarize(path):
     info = {
         "lastPrompt": None, "awaySummary": None, "awayAt": None,
@@ -60,8 +72,8 @@ def summarize(path):
     for d in _tail_lines(path):
         t = d.get("type")
         if t == "last-prompt":
-            info["lastPrompt"] = _short(d.get("lastPrompt", ""), 160)
-            info["_fullPrompt"] = str(d.get("lastPrompt", ""))[:3000]
+            info["lastPrompt"] = _short(_no_paths(str(d.get("lastPrompt") or "")), 160)
+            info["_fullPrompt"] = _no_paths(str(d.get("lastPrompt") or ""))[:3000]
         elif t == "custom-title":
             info["title"] = d.get("customTitle")
         elif t == "mode":
@@ -178,7 +190,10 @@ def _chat_items(raw, off):
         elif text.startswith("[Request interrupted"):
             add("note", "", kind="stop")
         elif text or images:
-            add("user", text[:6000], **({"images": images} if images else {}))
+            pics = _PIC.findall(text)
+            if pics:
+                text = _PIC.sub("", text).strip()
+            add("user", text[:6000], **({"images": images} if images else {}), **({"pics": pics} if pics else {}))
     elif t == "assistant":
         for b in c if isinstance(c, list) else []:
             if isinstance(b, dict) and b.get("type") == "text" and b.get("text", "").strip():
@@ -309,7 +324,7 @@ def _turns(path, limit):
                     continue
                 text = "\n".join(x for x in texts if x and not _is_command(x) and not x.startswith("[Request interrupted")).strip()
                 if text:
-                    out.append({"at": d.get("timestamp"), "prompt": text[:2500], "replies": [], "tools": 0,
+                    out.append({"at": d.get("timestamp"), "prompt": _no_paths(text)[:2500], "replies": [], "tools": 0,
                                 "notice": text.startswith("<task-notification")})  # a background task reporting back, not the user
                     del out[:-200]
             elif out:
