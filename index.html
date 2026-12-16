@@ -62,8 +62,8 @@ a.card.busy { border-left-color:var(--busy); }
 .rest { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:8px; }
 a.chip { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:4px 8px; text-decoration:none; color:var(--sub);
   background:var(--card2); border-radius:10px; padding:9px 11px; font-size:13.5px; }
-a.chip .cname { flex:1 0 100%; min-width:0; /* name gets its own line; time, memory and the chat button go below */  color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-a.chip .chatbtn { margin-left:0; font-size:12px; padding:1px 8px; }
+a.chip .cname { flex:1 0 100%; min-width:0; /* name gets its own line; time, memory and the Claude button go below */  color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+a.chip .gobtn { margin-left:0; }
 a.chip .cinfo { color:var(--dim); white-space:nowrap; font-size:12px; }
 .empty { color:var(--dim); font-size:13px; padding:4px 2px; }
 /* Fixed text size; the page scrolls when it does not fit (scaling to fit made the text size jump) */
@@ -89,7 +89,9 @@ body { position:fixed; inset:0; overflow-y:auto; -webkit-overflow-scrolling:touc
   #chat .chead button { padding:5px 10px; }
 }
 /* Chat view: recent messages of one session */
-.chatbtn { margin-left:auto; font-size:13px; color:var(--sub); border:1px solid var(--line); border-radius:6px; padding:4px 12px; cursor:pointer; -webkit-user-select:none; user-select:none; }
+a.card, a.chip { cursor:pointer; -webkit-user-select:none; user-select:none; }
+.gobtn { position:relative; flex:none; margin-left:auto; font-size:14px; line-height:20px; color:var(--sub); border:1px solid var(--line); border-radius:8px; padding:6px 14px; text-decoration:none; }
+.gobtn::after { content:""; position:absolute; inset:-5px -8px; }  /* a near miss still counts as the button */
 #chatBack { position:fixed; inset:0; visibility:hidden; opacity:0; z-index:7; background:rgba(0,0,0,.35); transition:opacity .24s ease, visibility 0s .24s; }
 #chatBack.on { visibility:visible; opacity:1; transition:opacity .3s ease, visibility 0s; }
 #chat { position:fixed; left:0; right:0; bottom:0; top:calc(env(safe-area-inset-top) + 24px); display:flex; visibility:hidden; transform:translateY(100%); transition:transform .26s cubic-bezier(.4,0,1,1), visibility 0s .26s; flex-direction:column; z-index:8;
@@ -121,9 +123,9 @@ body { position:fixed; inset:0; overflow-y:auto; -webkit-overflow-scrolling:touc
 /* Motion: presses answer at once; the rest is done by anim() in the script */
 a.card, a.chip { transition:transform .16s ease, opacity .16s ease; }
 a.card:active, a.chip:active { transform:scale(.985); opacity:.8; }
-a.card:has(.chatbtn:active), a.chip:has(.chatbtn:active) { transform:none; opacity:1; }
-.chatbtn, .tools button, #chat button { transition:transform .14s ease, background-color .18s ease, color .18s ease, border-color .18s ease, opacity .18s ease; }
-.chatbtn:active, .tools button:active, #chat .chead button:active, #chatGo:active { transform:scale(.94); }
+a.card:has(.gobtn:active), a.chip:has(.gobtn:active) { transform:none; opacity:1; }
+.gobtn, .tools button, #chat button { transition:transform .14s ease, background-color .18s ease, color .18s ease, border-color .18s ease, opacity .18s ease; }
+.gobtn:active, .tools button:active, #chat .chead button:active, #chatGo:active { transform:scale(.94); }
 #chatText { transition:border-color .18s ease; }
 html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out infinite; animation-delay:var(--phase, 0s); }
 /* Chat rows rise in at the edge they scroll in from and fade at the edge they leave by. The browser ties this to the
@@ -253,9 +255,9 @@ button, input { font-family:inherit; }
 /* Card: name and state, two-line summary, gray details at the bottom */
 a.card .main { -webkit-line-clamp:2; min-height:2.8em; }
 a.card .meta { margin-top:auto; padding-top:2px; }
-a.card .meta.info { margin-top:0; padding-top:0; flex-wrap:nowrap; overflow:hidden; white-space:nowrap; gap:0 8px; }
+a.card .meta.info { margin-top:0; padding-top:0; flex-wrap:nowrap; white-space:nowrap; gap:0 8px; }
 a.card .meta.info span { flex:0 0 auto; }
-a.card .meta.info span:last-child { flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; }
+a.card .meta.info span:last-child, a.card .meta.info span:has(+ .gobtn) { flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; }
 /* Default dark: a red outline sets needs-you cards apart from finished cards */
 html:not([data-theme]) a.card.ask { background:#3a1416; box-shadow:inset 0 0 0 2px var(--ask); }
 html:not([data-theme]) .ask .state { font-weight:700; }
@@ -452,7 +454,7 @@ function el(tag, cls, text) {
   if (text != null) e.textContent = text;
   return e;
 }
-// Where a card opens: ?open=app uses the Claude desktop app (claude:// link), ?open=web uses claude.ai in the browser.
+// Where the Claude button of a card opens: ?open=app uses the Claude desktop app (claude:// link), ?open=web uses claude.ai in the browser.
 // The choice is saved on this device. Without one, Mac and Windows open the app and other devices open the web.
 // (iPadOS also reports "MacIntel", but it has touch points.)
 const OPEN_APP = (function () {
@@ -467,6 +469,12 @@ function link(s, node) {
   if (OPEN_APP) node.href = "claude://claude.ai/code/" + id;
   else { node.href = "https://claude.ai/code/" + id; node.target = "_blank"; node.rel = "noopener"; }
   return node;
+}
+// A card opens the chat view of its session; the button inside it is the link to Claude
+function opener(s, cls) {
+  const a = el("a", cls);
+  a.dataset.sid = s.id; a.tabIndex = 0; a.setAttribute("role", "button"); a.setAttribute("aria-label", T.chat + ": " + s.name);
+  return a;
 }
 function ctxPct(s) {
   if (typeof s.ctxPct === "number") return s.ctxPct;
@@ -521,7 +529,7 @@ function stateText(s, now) {
 }
 
 function card(s, now) {
-  const a = link(s, el("a", "card " + s.cls));
+  const a = opener(s, "card " + s.cls);
   const top = el("div", "top");
   top.append(el("div", "name", s.name));
   const st = stateText(s, now);
@@ -549,7 +557,6 @@ function card(s, now) {
   }
   const m = modelShort(s);
   if (m) meta.append(el("span", "", m + (s.effort ? " " + s.effort : "")));
-  const cb = el("span", "chatbtn", T.chat); cb.dataset.sid = s.id; cb.setAttribute("role", "button");
   a.append(meta);
   const info = el("div", "meta info");  // gray bottom row: last turn duration, cost, tokens, memory (numbers only)
   if (s.cls !== "busy" && s.lastTurnSec) info.append(el("span", "", s.lastTurnSec < 60 ? T.sec(s.lastTurnSec) : ago(s.lastTurnSec * 1000)));
@@ -560,16 +567,16 @@ function card(s, now) {
     if (hasCost || t) info.append(el("span", "", (hasCost ? "$" + s.costUsd.toFixed(2) : "") + (hasCost && t ? " (" + tk + ")" : tk)));
   }
   if (s.rssMB) info.append(el("span", "", s.rssMB + "MB"));
-  info.append(cb);  // on the last row, so it does not take a row of its own
+  if (s.bridge) info.append(link(s, el("a", "gobtn", "Claude")));  // on the last row, so it does not take a row of its own
   a.append(info);
   return a;
 }
 
 function chip(s, now) {
-  const a = link(s, el("a", "chip"));
+  const a = opener(s, "chip");
   const p = ctxPct(s);
-  const cb = el("span", "chatbtn", T.chat); cb.dataset.sid = s.id; cb.setAttribute("role", "button");
-  a.append(el("span", "cname", s.name), el("span", "cinfo", T.ago(ago(now - (idleAt(s) || now))) + (s.rssMB ? ", " + s.rssMB + "MB" : "")), cb);
+  a.append(el("span", "cname", s.name), el("span", "cinfo", T.ago(ago(now - (idleAt(s) || now))) + (s.rssMB ? ", " + s.rssMB + "MB" : "")));
+  if (s.bridge) a.append(link(s, el("a", "gobtn", "Claude")));
   return a;
 }
 
@@ -724,6 +731,7 @@ async function tickOnce() {
     const busy = by("busy").sort((a, b) => (ts(a.turnStartedAt) || 0) - (ts(b.turnStartedAt) || 0));
     const rest = by("rest").sort(quiet);
 
+    if (Date.now() - pressAt < 2000) { lastOk = Date.now(); return; }
     const was = boardBefore();
     const counts = document.getElementById("counts"); counts.textContent = "";
     [["ask", T.pills[0], ask.length], ["done", T.pills[1], done.length], ["busy", T.pills[2], busy.length], ["busy", T.pills[3], S.reduce((n, s) => n + agentsOf(s), 0)], ["", T.pills[4], S.length]]
@@ -786,18 +794,25 @@ let lastTouchEnd = 0;
 document.addEventListener("touchend", e => { const t = Date.now(); if (t - lastTouchEnd < 350) e.preventDefault(); lastTouchEnd = t; }, {passive: false});
 
 // Chat view: recent messages (/api/chat), plus a message box in the raw view when the server allows it (CCB_SEND).
-// The button sits inside the card link and cards are redrawn every few seconds, so one capture listener on the
-// document catches the tap; a listener on the button could miss it and let the link open Claude.
+// Cards are redrawn every few seconds, so one capture listener on the document catches the tap on a card. The Claude
+// button inside a card is a plain link and is left to the browser.
 let chatId = null, chatPid = null, lastSessions = [], tapMoved = false, tapY = 0, tapX = 0;
 document.addEventListener("touchstart", e => { tapMoved = e.touches.length > 1; tapX = e.touches[0].clientX; tapY = e.touches[0].clientY; }, {passive: true, capture: true});
 document.addEventListener("touchmove", e => { if (Math.hypot(e.touches[0].clientX - tapX, e.touches[0].clientY - tapY) > 10) tapMoved = true; }, {passive: true, capture: true});
 ["touchend", "click"].forEach(t => document.addEventListener(t, e => {
   if (t === "touchend" && tapMoved) return;  // a scroll that began on the button is not a tap
-  const b = e.target && e.target.closest ? e.target.closest(".chatbtn") : null;
-  if (!b) return;
+  const b = e.target && e.target.closest ? e.target.closest("a.card, a.chip") : null;
+  if (!b || e.target.closest(".gobtn")) return;
   e.preventDefault(); e.stopPropagation();
   if (chatId !== b.dataset.sid) openChat(b.dataset.sid);
 }, true));
+document.addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === " ") && !chatId && e.target.matches && e.target.matches("a.card, a.chip")) { e.preventDefault(); openChat(e.target.dataset.sid); }
+});
+// While a card is pressed the board is not redrawn: a replaced card would lose the tap
+let pressAt = 0;
+document.addEventListener("pointerdown", () => { pressAt = Date.now(); }, {passive: true, capture: true});
+["pointerup", "pointercancel"].forEach(t => document.addEventListener(t, () => setTimeout(() => { pressAt = 0; }, 60), {passive: true, capture: true}));
 function openChat(id) {
   const s = lastSessions.find(x => x.id === id);
   saveDraft(); drawDialog(null);
