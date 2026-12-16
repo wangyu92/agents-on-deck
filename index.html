@@ -90,11 +90,11 @@ body { position:fixed; inset:0; overflow-y:auto; -webkit-overflow-scrolling:touc
 }
 /* Chat view: recent messages of one session */
 .chatbtn { margin-left:auto; font-size:13px; color:var(--sub); border:1px solid var(--line); border-radius:6px; padding:4px 12px; cursor:pointer; -webkit-user-select:none; user-select:none; }
-#chatBack { position:fixed; inset:0; display:none; z-index:7; background:rgba(0,0,0,.35); }
-#chatBack.on { display:block; }
-#chat { position:fixed; left:0; right:0; bottom:0; top:calc(env(safe-area-inset-top) + 24px); display:none; flex-direction:column; z-index:8;
+#chatBack { position:fixed; inset:0; visibility:hidden; opacity:0; z-index:7; background:rgba(0,0,0,.35); transition:opacity .24s ease, visibility 0s .24s; }
+#chatBack.on { visibility:visible; opacity:1; transition:opacity .3s ease, visibility 0s; }
+#chat { position:fixed; left:0; right:0; bottom:0; top:calc(env(safe-area-inset-top) + 24px); display:flex; visibility:hidden; transform:translateY(100%); transition:transform .26s cubic-bezier(.4,0,1,1), visibility 0s .26s; flex-direction:column; z-index:8;
   background:var(--card); border-top:1px solid var(--line); box-shadow:0 -6px 24px rgba(0,0,0,.18); }
-#chat.on { display:flex; }
+#chat.on { visibility:visible; transform:none; transition:transform .42s cubic-bezier(.32,.72,0,1), visibility 0s; }
 #chat .chead { display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid var(--line); }
 #chat .chead b { font-size:15px; margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #chat .chead button { font:inherit; font-size:14px; padding:5px 14px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
@@ -105,8 +105,8 @@ body { position:fixed; inset:0; overflow-y:auto; -webkit-overflow-scrolling:touc
 #chat .chead .seg button[aria-pressed="true"] { background:var(--text); border-color:var(--text); color:var(--card); }
 #chat .chead button { white-space:nowrap; min-height:34px; }
 #chatMid { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; }
-#chatDown { position:absolute; right:16px; bottom:12px; display:none; font:inherit; font-size:13px; padding:8px 14px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--text); box-shadow:0 2px 10px rgba(0,0,0,.2); }
-#chatDown.on { display:block; }
+#chatDown { position:absolute; right:16px; bottom:12px; visibility:hidden; opacity:0; transform:translateY(8px) scale(.96); transition:opacity .18s ease, transform .18s ease, background-color .18s ease, visibility 0s .18s; font:inherit; font-size:13px; padding:8px 14px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--text); box-shadow:0 2px 10px rgba(0,0,0,.2); }
+#chatDown.on { visibility:visible; opacity:1; transform:none; transition:opacity .22s ease, transform .22s cubic-bezier(.2,.8,.2,1), background-color .18s ease, visibility 0s; }
 #chatDown.new { background:var(--busy); border-color:var(--busy); color:#fff; }
 #chatStat { display:none; gap:8px; align-items:center; padding:7px 14px; border-top:1px solid var(--line); font-size:13px; color:var(--sub); }
 #chatStat.on { display:flex; }
@@ -114,7 +114,15 @@ body { position:fixed; inset:0; overflow-y:auto; -webkit-overflow-scrolling:touc
 #chatStat::before { content:""; flex:none; width:8px; height:8px; border-radius:50%; background:var(--busy); animation:ccbpulse 1.4s ease-in-out infinite; }
 #chatStat.ask { color:var(--ask); font-weight:700; } #chatStat.ask::before { background:var(--ask); }
 @keyframes ccbpulse { 50% { opacity:.25; } }
-@media (prefers-reduced-motion:reduce) { #chatStat::before { animation:none; } }
+/* Motion: presses answer at once; the rest is done by anim() in the script */
+a.card, a.chip { transition:transform .16s ease, opacity .16s ease; }
+a.card:active, a.chip:active { transform:scale(.985); opacity:.8; }
+a.card:has(.chatbtn:active), a.chip:has(.chatbtn:active) { transform:none; opacity:1; }
+.chatbtn, .tools button, #chat button { transition:transform .14s ease, background-color .18s ease, color .18s ease, border-color .18s ease, opacity .18s ease; }
+.chatbtn:active, .tools button:active, #chat .chead button:active, #chatGo:active { transform:scale(.94); }
+#chatText { transition:border-color .18s ease; }
+html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out infinite; animation-delay:var(--phase, 0s); }
+@media (prefers-reduced-motion:reduce) { *, *::before { animation:none !important; transition:none !important; } }
 .day { text-align:center; font-size:12px; color:var(--dim); margin:14px 0 8px; }
 #chatList > .note { text-align:center; font-size:12px; color:var(--dim); margin:8px 0; overflow-wrap:anywhere; }
 #chatList .empty { text-align:center; color:var(--dim); font-size:14px; padding:32px 0; }
@@ -524,13 +532,54 @@ function chip(s, now) {
   return a;
 }
 
+// Motion. Cards are rebuilt on every refresh, so movement is played from the old place to the new one, and only for
+// what changed: a refresh with nothing new must not move anything.
+const calm = matchMedia("(prefers-reduced-motion:reduce)");
+const EASE = "cubic-bezier(.2,.8,.2,1)";
+function anim(n, frames, duration, delay) {
+  if (calm.matches || document.hidden || !n.animate) return;
+  n.animate(frames, {duration, delay: delay || 0, easing: EASE, fill: "backwards"});
+}
+let boardSeen = null;  // session id -> state class at the last refresh
+function boardBefore() {
+  document.documentElement.style.setProperty("--phase", -(Date.now() % 2000) + "ms");  // keeps the pulse steady across rebuilds
+  const pos = new Map();
+  if (!chatId) document.querySelectorAll("#wrap [data-card]").forEach(n => pos.set(n.dataset.card, n.getBoundingClientRect()));
+  return {pos, bars: [...document.querySelectorAll("#limits .bar i")].map(i => i.style.width), pills: [...document.querySelectorAll("#counts b")].map(b => b.textContent)};
+}
+function boardAfter(was) {
+  const first = !boardSeen, seen = boardSeen || new Map(), nodes = [...document.querySelectorAll("#wrap [data-card]")];
+  boardSeen = new Map(lastSessions.map(x => [x.id, x.cls]));
+  document.querySelectorAll("#limits .bar i").forEach((i, k) => {
+    const from = first ? "0%" : was.bars[k];
+    if (from && from !== i.style.width) anim(i, [{width: from}, {width: i.style.width}], 700);
+  });
+  if (!first) document.querySelectorAll("#counts b").forEach((b, k) => {
+    if (was.pills[k] !== b.textContent) { b.style.display = "inline-block"; anim(b, [{transform: "translateY(-6px)", opacity: 0}, {transform: "none", opacity: 1}], 320); }
+  });
+  if (chatId) return;  // the board is behind the chat
+  const now = nodes.map(n => n.getBoundingClientRect());
+  nodes.forEach((n, i) => {
+    const id = n.dataset.card, a = was.pos.get(id), b = now[i];
+    if (b.top > innerHeight && (!a || a.top > innerHeight)) return;  // off screen before and after
+    if (first) return anim(n, [{opacity: 0, transform: "translateY(10px)"}, {opacity: 1, transform: "none"}], 380, Math.min(i, 14) * 22);
+    if (!a) return seen.has(id) ? null : anim(n, [{opacity: 0, transform: "scale(.96)"}, {opacity: 1, transform: "none"}], 320);
+    const dx = a.left - b.left, dy = a.top - b.top, changed = seen.get(id) !== boardSeen.get(id);
+    if (changed) {  // moved to another section: travels above the others
+      n.style.position = "relative"; n.style.zIndex = 1;
+      if (getComputedStyle(n).backgroundColor === "rgba(0, 0, 0, 0)") n.style.backgroundColor = "var(--bg)";  // or the text below shows through
+      anim(n, [{transform: "translate(" + dx + "px," + dy + "px)", opacity: .9}, {transform: "none", opacity: 1}], 520);
+    } else if (Math.abs(dx) > 2 || Math.abs(dy) > 2) anim(n, [{transform: "translate(" + dx + "px," + dy + "px)"}, {transform: "none"}], 420);
+  });
+}
+
 function section(id, title, list, render, gridCls) {
   const box = document.getElementById(id);
   box.textContent = "";
   if (!list.length) return;
   box.append(el("h2", "", title + " " + list.length));
   const g = el("div", gridCls);
-  list.forEach(s => g.append(render(s)));
+  list.forEach(s => { const n = render(s); n.dataset.card = s.id; g.append(n); });
   box.append(g);
 }
 
@@ -634,6 +683,7 @@ async function tickOnce() {
     const busy = by("busy").sort((a, b) => (ts(a.turnStartedAt) || 0) - (ts(b.turnStartedAt) || 0));
     const rest = by("rest").sort(quiet);
 
+    const was = boardBefore();
     const counts = document.getElementById("counts"); counts.textContent = "";
     [["ask", T.pills[0], ask.length], ["done", T.pills[1], done.length], ["busy", T.pills[2], busy.length], ["busy", T.pills[3], S.reduce((n, s) => n + agentsOf(s), 0)], ["", T.pills[4], S.length]]
       .forEach(([c, l, n]) => { const p = el("span", "pill " + c); p.append(l + " "); p.append(el("b", "", String(n))); counts.append(p); });
@@ -672,6 +722,7 @@ async function tickOnce() {
     const OLD = CFG.oldHours * 3600 * 1000, fresh = s => now - (idleAt(s) || now) < OLD;
     section("secRest", T.secRest.replace("{h}", CFG.oldHours), rest.filter(fresh), s => chip(s, now), "rest");
     section("secOld", T.secOld.replace("{h}", CFG.oldHours), rest.filter(s => !fresh(s)), s => chip(s, now), "rest");
+    boardAfter(was);
     const t = new Date();
     foot.className = "";
     const sec = d.sec || {};
@@ -890,20 +941,36 @@ function drawRows(rows) {
   }
   const lastKey = chatList.lastElementChild ? chatList.lastElementChild.dataset.k : null;
   let at = chatList.firstChild, anchorNode = null;
+  const height = chatList.scrollHeight, fresh = [], sent = [...old.keys()].some(k => k[0] === "p" && !rows.some(x => x.k === k));
   for (const x of rows) {
     let n = old.get(x.k);
     old.delete(x.k);
     if (!n || n.dataset.sig !== x.sig) {
-      const m = x.make(); m.dataset.k = x.k; m.dataset.sig = x.sig;
+      const isNew = !n, m = x.make(); m.dataset.k = x.k; m.dataset.sig = x.sig;
       if (n) { if (n.classList.contains("open")) m.classList.add("open"); if (at === n) at = n.nextSibling; n.remove(); }
       n = m;
+      if (isNew) fresh.push(n);
     }
     if (n === at) at = at.nextSibling; else chatList.insertBefore(n, at);
     if (x.k === anchor) anchorNode = n;
   }
   old.forEach(n => n.remove());
-  if (bottom) toBottom();
-  else {
+  if (bottom) {
+    toBottom();
+    if (first) anim(chatList, [{opacity: 0}, {opacity: 1}], 220);
+    else if (fresh.length) {  // what was on screen glides up, and the new rows fade in below it
+      const rise = Math.min(chatList.scrollHeight - height, 160), end = chatList.getBoundingClientRect().bottom;
+      for (const n of [...chatList.children].reverse()) {
+        const r = n.getBoundingClientRect();
+        if (r.bottom < top - rise) break;
+        if (r.top > end) continue;
+        const move = rise > 0 ? "translateY(" + rise + "px)" : "none";
+        if (!fresh.includes(n)) { if (rise > 0) anim(n, [{transform: move}, {transform: "none"}], 340); }
+        else if (sent && n.classList.contains("user")) anim(n, [{opacity: .65, transform: move}, {opacity: 1, transform: "none"}], 340);  // the faded copy becomes the real one
+        else anim(n, [{opacity: 0, transform: move}, {opacity: 1, transform: "none"}], 340);
+      }
+    }
+  } else {
     if (anchorNode) chatList.scrollTop += anchorNode.getBoundingClientRect().top - anchorY;
     chatDown.className = "on" + (rows.length && rows[rows.length - 1].k !== lastKey || chatDown.classList.contains("new") ? " new" : "");
   }
