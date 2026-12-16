@@ -148,6 +148,10 @@ def _is_command(text):
     return t.startswith("<command-") or t.startswith("<local-command") or t.startswith("<system-reminder>")
 
 
+_CMD = re.compile(r"<command-name>\s*(/?[^<]*?)\s*</command-name>")
+_CMD_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
+_CMD_OUT = re.compile(r"<local-command-(?:stdout|stderr)>(.*?)</local-command-(?:stdout|stderr)>", re.S)
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _NOTE_SUM = re.compile(r"<summary>(.*?)</summary>", re.S)
 _CHAT = {}  # path -> {"start", "end": byte range already read, "items": [...], "lock"}
 _CHAT_LOCK = threading.Lock()
@@ -155,10 +159,10 @@ _CHAT_BLOCK = 4_000_000
 
 
 def _chat_items(raw, off):
-    """Chat items of one transcript line: [{"k", "role": "user"|"assistant"|"tool"|"note", "text", "at"}].
+    """Chat items of one transcript line: [{"k", "role": "user"|"assistant"|"tool"|"note"|"cmd"|"out", "text", "at"}].
     "k" comes from the line's place in the file, so an item keeps the same key between requests."""
     queued = b'"queued_command"' in raw
-    if b'"type":"tool_result"' in raw or not (queued or b'"type":"user"' in raw or b'"type":"assistant"' in raw):
+    if b'"type":"tool_result"' in raw or not (queued or b'"local_command"' in raw or b'"type":"user"' in raw or b'"type":"assistant"' in raw):
         return []  # tool results can be megabytes each: skip them without parsing
     try:
         d = json.loads(raw)
@@ -176,6 +180,19 @@ def _chat_items(raw, off):
     def add(role, text, **more):
         out.append({"k": off * 16 + min(len(out), 15), "role": role, "text": text, "at": at, **more})
 
+    if t == "system":
+        c = d.get("content") if d.get("subtype") == "local_command" else None
+    if t in ("user", "system") and isinstance(c, str) and _is_command(c):  # a slash command, or what it printed
+        m = _CMD.search(c)
+        if m:
+            args = _CMD_ARGS.search(c)
+            name = m.group(1) if m.group(1).startswith("/") else "/" + m.group(1)
+            add("cmd", _no_paths((name + " " + (args.group(1) if args else "")).strip())[:2000])
+        else:
+            text = _ANSI.sub("", "\n".join(_CMD_OUT.findall(c))).strip("\n").rstrip()
+            if text.strip():
+                add("out", text[:6000])
+        return out
     if t == "user":
         if d.get("isCompactSummary"):
             add("note", "", kind="compact")

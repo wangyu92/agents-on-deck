@@ -500,6 +500,71 @@ def _clean_pictures():
         time.sleep(3600)
 
 
+def _pane(sid):
+    """(session record, function that runs tmux, pane id) of a live session. The last two are None outside tmux."""
+    d = next((x for x in map(_load, glob.glob(os.path.join(SESS_DIR, "*.json")))
+              if x and x.get("sessionId") == sid and isinstance(x.get("pid"), int) and alive(x["pid"])), None)
+    pane = re.search(r"(%\d+)$", str(d.get("tmux") or "")) if d else None
+    sock = _tmux_socket(d["pid"]) if pane else None
+    if not sock:
+        return d, None, None
+
+    def tmux(*a):
+        return subprocess.run(["tmux", "-S", sock, *a], capture_output=True, text=True, timeout=5, check=True).stdout.strip("\n")
+    return d, tmux, pane.group(1)
+
+
+def _pane_mode(d, tmux, pane):
+    """"0", or another value in copy mode. None if the pane now belongs to something else (ids are reused)."""
+    pane_pid, mode = tmux("display-message", "-p", "-t", pane, "#{pane_pid} #{pane_in_mode}").split()
+    return mode if _descends(d["pid"], int(pane_pid)) else None
+
+
+# Commands such as /model and /usage open a dialog in the terminal. The chat view shows it and can work its keys.
+# Only for these dialogs: permission prompts and questions have other waitingFor values and stay in Claude.
+DIALOG = "dialog open"
+KEYS = ("Up", "Down", "Left", "Right", "Enter", "Escape", "s")  # s: "use this session only" in /model and /effort
+
+
+def dialog_screen(sid):
+    """Text of the open dialog, or None."""
+    d, tmux, pane = _pane(sid)
+    if not tmux or d.get("waitingFor") != DIALOG:
+        return None
+    try:
+        if _pane_mode(d, tmux, pane) is None:
+            return None
+        lines = [x.rstrip() for x in tmux("capture-pane", "-p", "-t", pane).split("\n")]
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return None
+    top = max((i for i, x in enumerate(lines) if x.startswith("\u2594\u2594\u2594")), default=-1)  # the dialog's upper edge
+    return "\n".join(lines[top + 1:]).strip("\n")
+
+
+def send_key(sid, key):
+    if key not in KEYS:
+        return 400, "key"
+    d, tmux, pane = _pane(sid)
+    if not d:
+        return 404, "gone"
+    if not tmux:
+        return 409, "notmux"
+    if d.get("waitingFor") != DIALOG:
+        return 409, "nodialog"
+    with _SEND_LOCK:
+        try:
+            mode = _pane_mode(d, tmux, pane)
+            if mode is None:
+                return 409, "notmux"
+            if mode != "0":
+                tmux("send-keys", "-t", pane, "-X", "cancel")
+            tmux("send-keys", "-t", pane, key)
+        except (subprocess.SubprocessError, OSError, ValueError) as e:
+            print("key:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
+            return 500, "tmux"
+    return 200, "sent"
+
+
 def send_text(sid, text, pics=()):
     """Type text into the tmux pane of session sid and press Enter. Returns (status, code word for the screen)."""
     text = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
@@ -510,27 +575,19 @@ def send_text(sid, text, pics=()):
     if None in paths:
         return 400, "nopic"
     text = "\n".join(([text] if text else []) + [transcript.PIC_LINE + p for p in paths])
-    d = next((x for x in map(_load, glob.glob(os.path.join(SESS_DIR, "*.json")))
-              if x and x.get("sessionId") == sid and isinstance(x.get("pid"), int) and alive(x["pid"])), None)
+    d, tmux, pane = _pane(sid)
     if not d:
         return 404, "gone"
     if d.get("waitingFor") or d.get("status") == "waiting":
         return 409, "waiting"  # a permission prompt or question is open: Enter would pick one of its options
-    pane = re.search(r"(%\d+)$", str(d.get("tmux") or ""))
-    sock = _tmux_socket(d["pid"]) if pane else None
-    if not sock:
+    if not tmux:
         return 409, "notmux"
-    pane = pane.group(1)
-
-    def tmux(*a):
-        return subprocess.run(["tmux", "-S", sock, *a], capture_output=True, text=True, timeout=5, check=True).stdout.strip()
-
     with _SEND_LOCK:
         if time.time() - _send_at.get(sid, 0) < 1:
             return 429, "fast"
         try:
-            pane_pid, mode = tmux("display-message", "-p", "-t", pane, "#{pane_pid} #{pane_in_mode}").split()
-            if not _descends(d["pid"], int(pane_pid)):  # pane ids are reused after a pane closes
+            mode = _pane_mode(d, tmux, pane)
+            if mode is None:
                 return 409, "notmux"
             if mode != "0":  # scrolled back: keys would go to copy mode instead of the session
                 tmux("send-keys", "-t", pane, "-X", "cancel")
@@ -566,6 +623,7 @@ def snapshot():
         sid = d.get("sessionId", "")
         s = {
             "id": sid,
+            "pid": pid,  # stays the same when /clear gives the session a new id
             "name": d.get("name") or sid[:8],
             "status": d.get("status", "unknown"),
             "waitingFor": d.get("waitingFor"),
@@ -680,7 +738,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/send", "/api/upload"):
+        if path not in ("/api/send", "/api/upload", "/api/key"):
             return self._send(404, "not found", "text/plain")
         bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
         if bad:
@@ -709,6 +767,9 @@ class H(BaseHTTPRequestHandler):
             if not 0 < n <= 40000:
                 return self._send(400, "length", "text/plain")
             req = json.loads(self.rfile.read(n))
+            if path == "/api/key":
+                code, msg = send_key(str(req["id"]), str(req["key"]))
+                return self._send(code, msg, "text/plain")
             sid, text, pics = str(req["id"]), str(req["text"]), [str(p) for p in req.get("pics") or []]
         except (ValueError, KeyError, TypeError, OSError):
             return self._send(400, "bad json", "text/plain")
@@ -736,7 +797,7 @@ class H(BaseHTTPRequestHandler):
             sig = "%d-%s-%s-%s-%d" % (len(ms), ms[0]["k"] if ms else "", ms[-1]["k"] if ms else "", ms[-1].get("n", "") if ms else "", d["more"])
             if q.get("sig", [""])[0] == sig:  # nothing new: do not send the whole chat again every few seconds
                 d = {"same": True}
-            self._send(200, json.dumps({**d, "sig": sig, "canSend": self._can_send()}, ensure_ascii=False), "application/json; charset=utf-8")
+            self._send(200, json.dumps({**d, "sig": sig, "canSend": self._can_send(), "screen": dialog_screen(sid) if self._can_send() else None}, ensure_ascii=False), "application/json; charset=utf-8")
         elif path.startswith("/api/pic/"):  # a picture sent from the board
             pic = _picture_path(path[len("/api/pic/"):])
             if not pic:
@@ -747,10 +808,10 @@ class H(BaseHTTPRequestHandler):
             from urllib.parse import parse_qs
             sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]
             live = _live_status() if _SID.match(sid) else {}
-            jp = _find_jsonl(sid) if sid in live else None
-            if not jp:
+            if sid not in live:
                 return self._send(404, "session not found", "text/plain")
-            body = {"turns": flow(sid, jp, live[sid] == "busy"), "summaries": SUM is not None}
+            jp = _find_jsonl(sid)
+            body = {"turns": flow(sid, jp, live[sid] == "busy") if jp else [], "summaries": SUM is not None}
             self._send(200, json.dumps(body, ensure_ascii=False), "application/json; charset=utf-8")
         elif path in STATIC:
             name, ctype = STATIC[path]
