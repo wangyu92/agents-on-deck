@@ -108,6 +108,10 @@ body { position:fixed; inset:0; overflow-y:auto; -webkit-overflow-scrolling:touc
 #chatDown { position:absolute; right:16px; bottom:12px; visibility:hidden; opacity:0; transform:translateY(8px) scale(.96); transition:opacity .18s ease, transform .18s ease, background-color .18s ease, visibility 0s .18s; font:inherit; font-size:13px; padding:8px 14px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--text); box-shadow:0 2px 10px rgba(0,0,0,.2); }
 #chatDown.on { visibility:visible; opacity:1; transform:none; transition:opacity .22s ease, transform .22s cubic-bezier(.2,.8,.2,1), background-color .18s ease, visibility 0s; }
 #chatDown.new { background:var(--busy); border-color:var(--busy); color:#fff; }
+/* The header is the handle for pulling the sheet down */
+#chat .chead { position:relative; padding-top:18px; touch-action:none; user-select:none; -webkit-user-select:none; cursor:grab; }
+#chat .chead::before { content:""; position:absolute; top:7px; left:50%; width:40px; height:5px; margin-left:-20px; border-radius:3px; background:var(--dim); opacity:.5; }
+#chat .chead button { touch-action:none; }
 #chatStat { display:none; gap:8px; align-items:center; padding:7px 14px; border-top:1px solid var(--line); font-size:13px; color:var(--sub); }
 #chatStat.on { display:flex; }
 #chatStat span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -1063,6 +1067,48 @@ function hideChat() {
   document.getElementById("chat").classList.remove("on"); document.getElementById("chatBack").classList.remove("on");
 }
 function closeChat() { if (history.state && history.state.chat) history.back(); hideChat(); }
+// Pull the header down to close: the sheet follows the finger, and closes when pulled a quarter of the way or flicked
+(() => {
+  const box = document.getElementById("chat"), back = document.getElementById("chatBack"), head = box.querySelector(".chead");
+  let id = null, y0 = 0, x0 = 0, dy = 0, pull = false, trail = [];
+  const free = () => { for (const n of [box, back]) n.style.transform = n.style.transition = n.style.opacity = ""; };
+  head.addEventListener("pointerdown", e => {
+    if (id !== null || !chatId || e.button) return;
+    id = e.pointerId; y0 = e.clientY; x0 = e.clientX; dy = 0; pull = false; trail = [];
+  });
+  window.addEventListener("pointermove", e => {
+    if (e.pointerId !== id) return;
+    if (!pull) {
+      const y = e.clientY - y0;
+      if (Math.hypot(y, e.clientX - x0) < 8) return;
+      if (y < Math.abs(e.clientX - x0)) { id = null; return; }  // sideways or up: not a pull
+      pull = true; y0 = e.clientY;
+      try { head.setPointerCapture(id); } catch (x) {}
+      box.style.transition = back.style.transition = "none";
+    }
+    dy = Math.max(0, e.clientY - y0);
+    trail.push([e.timeStamp, dy]); trail = trail.filter(t => e.timeStamp - t[0] < 100);
+    box.style.transform = "translateY(" + dy + "px)";
+    back.style.opacity = Math.max(0, 1 - dy / box.offsetHeight);
+  });
+  const end = e => {
+    if (e.pointerId !== id) return;
+    id = null;
+    if (!pull) return;
+    const stop = t => { t.stopPropagation(); t.preventDefault(); };  // letting go over a button must not press it
+    head.addEventListener("click", stop, true); setTimeout(() => head.removeEventListener("click", stop, true), 50);
+    const a = trail[0], speed = a && e.timeStamp > a[0] && e.timeStamp - trail[trail.length - 1][0] < 60 ? (dy - a[1]) / (e.timeStamp - a[0]) : 0;  // px per ms
+    const close = e.type === "pointerup" && chatId && (speed > .5 && dy > 24 || dy > box.offsetHeight / 4 && speed > -.3);
+    void box.offsetHeight;
+    free();  // the style sheet takes over from here: back up, or on down
+    if (close) {
+      box.style.transition = "transform .24s cubic-bezier(.2,.7,.4,1), visibility 0s .24s";  // keeps the speed of the finger
+      setTimeout(() => { box.style.transition = ""; }, 260);
+      closeChat();
+    }
+  };
+  window.addEventListener("pointerup", end); window.addEventListener("pointercancel", end);
+})();
 window.addEventListener("popstate", () => { if (chatId && !(history.state && history.state.chat)) hideChat(); });
 document.addEventListener("keydown", e => { if (e.key !== "Escape" || e.isComposing) return; if (picView.classList.contains("on")) picView.classList.remove("on"); else if (chatId) closeChat(); });
 
