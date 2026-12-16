@@ -605,14 +605,24 @@ def send_text(sid, text, pics=()):
     return 200, "sent"
 
 
+def plan_limits(saved):
+    """Current plan limits from the saved statusline JSONs. An idle session can save its old numbers again, so the
+    newest file is not always right. Use only grows until a reset: take the latest window, then its highest value."""
+    seen = {}
+    for d in saved:
+        for name, o in ((d or {}).get("rate_limits") or {}).items():
+            if isinstance(o, dict) and isinstance(o.get("used_percentage"), (int, float)):
+                seen.setdefault(name, []).append(o)
+    out = {}
+    for name, rows in seen.items():
+        last = max(o.get("resets_at") or 0 for o in rows)
+        # reset times a few minutes apart are the same window
+        out[name] = max((o for o in rows if (o.get("resets_at") or 0) >= last - 600), key=lambda o: o["used_percentage"])
+    return out or None
+
+
 def snapshot():
-    out, limits, limits_at = [], None, 0
-    for f in glob.glob(os.path.join(SL_DIR, "*.json")):
-        d = _load(f)
-        if d and d.get("rate_limits"):
-            m = os.path.getmtime(f)
-            if m > limits_at:
-                limits, limits_at = d["rate_limits"], m
+    out, limits = [], plan_limits(_load(f) for f in glob.glob(os.path.join(SL_DIR, "*.json")))
     for f in glob.glob(os.path.join(SESS_DIR, "*.json")):
         d = _load(f)
         if not d:
