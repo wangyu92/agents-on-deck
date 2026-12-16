@@ -122,6 +122,15 @@ a.card:has(.chatbtn:active), a.chip:has(.chatbtn:active) { transform:none; opaci
 .chatbtn:active, .tools button:active, #chat .chead button:active, #chatGo:active { transform:scale(.94); }
 #chatText { transition:border-color .18s ease; }
 html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out infinite; animation-delay:var(--phase, 0s); }
+/* Chat rows rise in at the edge they scroll in from and fade at the edge they leave by. The browser ties this to the
+   scroll position itself (no script per frame). The range is at most one row's height, so the last row always ends up clear. */
+@supports (animation-timeline:view()) {
+  #chatList > [data-k] { animation:ccbin linear both, ccbout linear both; animation-timeline:view(), view();
+    animation-range:entry 0% entry min(100%, 110px), exit max(0%, 100% - 110px) exit 100%; }
+  #chatList > .msg.user { transform-origin:100% 50%; } #chatList > .msg.assistant { transform-origin:0 50%; }
+}
+@keyframes ccbin { from { opacity:.15; transform:translateY(26px) scale(.965); } }
+@keyframes ccbout { to { opacity:.15; transform:translateY(-14px) scale(.975); } }
 @media (prefers-reduced-motion:reduce) { *, *::before { animation:none !important; transition:none !important; } }
 .day { text-align:center; font-size:12px; color:var(--dim); margin:14px 0 8px; }
 #chatList > .note { text-align:center; font-size:12px; color:var(--dim); margin:8px 0; overflow-wrap:anywhere; }
@@ -937,7 +946,7 @@ function drawRows(rows) {
   }
   if (!bottom) for (const [k, n] of old) {
     const r = n.getBoundingClientRect();
-    if (r.bottom > top && /^[mt]/.test(k) && rows.some(x => x.k === k)) { anchor = k; anchorY = r.top; break; }
+    if (r.bottom > top && /^[mt]/.test(k) && rows.some(x => x.k === k)) { anchor = k; anchorY = n.offsetTop; break; }
   }
   const lastKey = chatList.lastElementChild ? chatList.lastElementChild.dataset.k : null;
   let at = chatList.firstChild, anchorNode = null;
@@ -971,7 +980,8 @@ function drawRows(rows) {
       }
     }
   } else {
-    if (anchorNode) chatList.scrollTop += anchorNode.getBoundingClientRect().top - anchorY;
+    const by = anchorNode ? anchorNode.offsetTop - anchorY : 0;  // offsetTop ignores the scroll effects on the rows
+    if (by) chatList.scrollTop += by;  // writing even the same value would stop a scroll in progress
     chatDown.className = "on" + (rows.length && rows[rows.length - 1].k !== lastKey || chatDown.classList.contains("new") ? " new" : "");
   }
 }
@@ -1069,7 +1079,12 @@ function older() {
 }
 chatList.addEventListener("scroll", () => { if (nearBottom()) chatDown.className = ""; else if (!chatDown.classList.contains("on")) chatDown.className = "on"; older(); }, {passive: true});
 chatList.addEventListener("click", e => { const t = e.target.closest(".msg.tool"); if (t) t.classList.toggle("open"); });
-chatDown.onclick = toBottom;
+chatDown.onclick = () => {  // glide down; from far away, jump most of the way first
+  if (calm.matches) return toBottom();
+  const end = chatList.scrollHeight - chatList.clientHeight, page = chatList.clientHeight;
+  if (end - chatList.scrollTop > page * 2) chatList.scrollTop = end - page * 2;
+  chatList.scrollTo({top: end, behavior: "smooth"});
+};
 new MutationObserver(() => { chatDown.textContent = chatDown.classList.contains("new") ? T.newMsg : T.toBottom; }).observe(chatDown, {attributes: true, attributeFilter: ["class"]});
 document.getElementById("modeFlow").textContent = T.modeFlow;
 document.getElementById("modeRaw").textContent = T.modeRaw;
