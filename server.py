@@ -565,6 +565,123 @@ def send_key(sid, key):
     return 200, "sent"
 
 
+# Model and effort are set through the /model and /effort dialogs, because only there can a choice be limited to this
+# session ("s"); "/model opus" typed in full also changes the default for new sessions. Every step reads the screen first.
+MODELS = ("Fable", "Opus", "Sonnet", "Haiku")  # the dialog's first model of that family is taken, so versions need no update
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_EDGE = "\u2594\u2594\u2594"
+
+
+class _Stop(Exception):
+    """Setting the model or effort stopped. The message is the code word for the screen."""
+
+
+def _drive_dialog(tmux, pane, cmd, title, step):
+    """Open cmd's dialog, call step(lines) until it returns None (done) and press the keys it returns."""
+    def screen():
+        return [x.rstrip() for x in tmux("capture-pane", "-p", "-t", pane).split("\n")]
+
+    def dialog():
+        lines = screen()
+        top = max((i for i, x in enumerate(lines) if x.startswith(_EDGE)), default=None)
+        return None if top is None else [x for x in lines[top + 1:] if x.strip()]
+
+    def wait(ok, secs):
+        end = time.time() + secs
+        while time.time() < end:
+            d = dialog()
+            if ok(d):
+                return d
+            time.sleep(0.15)
+        raise _Stop("nodlg")
+
+    if dialog() is not None:
+        raise _Stop("waiting")
+    tmux("send-keys", "-t", pane, "-l", "--", cmd)
+    time.sleep(0.4)
+    box = [x for x in screen() if x.startswith("\u276f")]  # the input box; menu rows and dialogs are indented
+    if not box or box[-1][1:].strip() != cmd:  # something was already typed there: take ours back
+        tmux("send-keys", "-t", pane, "-N", str(len(cmd)), "BSpace")
+        raise _Stop("draft")
+    tmux("send-keys", "-t", pane, "Enter")
+    try:
+        d = wait(lambda d: d and d[0].strip() == title, 6)
+        for _ in range(20):
+            key = step(d)
+            if key is None:
+                break
+            tmux("send-keys", "-t", pane, key)
+            d = wait(lambda n, old=d: n and n[0].strip() == title and n != old, 3)  # one key at a time, each seen to work
+        else:
+            raise _Stop("nochoice")
+        tmux("send-keys", "-t", pane, "s")  # this session only
+        time.sleep(0.3)
+        d = wait(lambda d: d is None or d[0].strip() != title, 4)
+        if d and d[0].strip() == "Switch model?" and any(re.match(r"\s*\u276f 1\. Yes", x) for x in d):
+            tmux("send-keys", "-t", pane, "Enter")
+            wait(lambda d: d is None, 4)
+        elif d:
+            raise _Stop("nodlg")
+    except _Stop:
+        for _ in range(2):  # leave no dialog behind
+            if dialog() is None:
+                break
+            tmux("send-keys", "-t", pane, "Escape")
+            time.sleep(0.6)
+        raise
+
+
+def _model_step(want):
+    def step(lines):
+        cur = next((m.group(1) for m in (re.match(r"\s*\u276f\s+(?:\d+\.\s+)?(.*)", x) for x in lines) if m), "")
+        return None if cur.startswith(want + " ") else "Down"
+    return step
+
+
+def _effort_step(want):
+    def step(lines):
+        i = next((i for i, x in enumerate(lines) if "\u25b2" in x), None)
+        marks = [(m.start(), m.end(), m.group()) for m in re.finditer(r"[a-z]+", lines[i + 1])] if i is not None and i + 1 < len(lines) else []
+        marks = [m for m in marks if m[2] in EFFORTS]
+        if want not in [m[2] for m in marks]:
+            raise _Stop("nochoice")
+        at = lines[i].index("\u25b2")
+        cur = min(marks, key=lambda m: abs((m[0] + m[1] - 1) / 2 - at))[2]
+        return None if cur == want else "Right" if EFFORTS.index(cur) < EFFORTS.index(want) else "Left"
+    return step
+
+
+def set_option(sid, what, value):
+    """Change the model or the effort of one running session. Returns (status, code word for the screen)."""
+    if what == "model" and value in MODELS:
+        args = "/model", "Select model", _model_step(value)
+    elif what == "effort" and value in EFFORTS:
+        args = "/effort", "Effort", _effort_step(value)
+    else:
+        return 400, "nochoice"
+    d, tmux, pane = _pane(sid)
+    if not d:
+        return 404, "gone"
+    if d.get("waitingFor") or d.get("status") == "waiting":
+        return 409, "waiting"
+    if not tmux:
+        return 409, "notmux"
+    with _SEND_LOCK:
+        try:
+            mode = _pane_mode(d, tmux, pane)
+            if mode is None:
+                return 409, "notmux"
+            if mode != "0":
+                tmux("send-keys", "-t", pane, "-X", "cancel")
+            _drive_dialog(tmux, pane, *args)
+        except _Stop as e:
+            return 409, str(e)
+        except (subprocess.SubprocessError, OSError, ValueError) as e:
+            print("set:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
+            return 500, "tmux"
+    return 200, "set"
+
+
 def send_text(sid, text, pics=()):
     """Type text into the tmux pane of session sid and press Enter. Returns (status, code word for the screen)."""
     text = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
@@ -661,6 +778,8 @@ def snapshot():
             try:
                 info, mtime = _transcript(jp)
                 s.update(info)
+                if (sl.get("effort") or {}).get("level"):  # the transcript has the effort of the last reply, not a change since
+                    s["effort"] = sl["effort"]["level"]
                 s["lastWriteAt"] = int(mtime * 1000)
                 s["tokens"] = TOK.session(sid, jp)
                 s["agents"] = running_agents(jp)  # tokens are [input, cache_write, cache_read, output], subagents included
@@ -748,7 +867,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/send", "/api/upload", "/api/key"):
+        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set"):
             return self._send(404, "not found", "text/plain")
         bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
         if bad:
@@ -779,6 +898,9 @@ class H(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(n))
             if path == "/api/key":
                 code, msg = send_key(str(req["id"]), str(req["key"]))
+                return self._send(code, msg, "text/plain")
+            if path == "/api/set":
+                code, msg = set_option(str(req["id"]), str(req["what"]), str(req["value"]))
                 return self._send(code, msg, "text/plain")
             sid, text, pics = str(req["id"]), str(req["text"]), [str(p) for p in req.get("pics") or []]
         except (ValueError, KeyError, TypeError, OSError):

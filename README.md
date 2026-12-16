@@ -90,6 +90,7 @@ Set `CCB_SEND` in `.env` and run `./start.sh`. The Messages view then has a box 
 - If the session is waiting for a permission or an answer, the message is refused, because Enter would pick one of the options.
 - Text already typed but not sent in that terminal goes out together with your message.
 - Slash commands work (`/clear`, `/compact`, `/context`, your own commands and skills). Typing `/` lists common ones. After `/clear` the view follows the session to its new id. Commands that open a dialog (`/model`, `/usage`, `/config`) show it in the chat view with arrow, Select and Close buttons. Permission prompts and questions are still answered in Claude only.
+- Model and effort: the button above the message box (for example "Opus 5.5 · medium") changes them for that session only; the default for new sessions stays. It works the `/model` and `/effort` dialogs in the terminal, and stops if that terminal has unsent text.
 - Pictures: use the picture button, paste, or drop files on the chat (up to 6 per message). The browser shrinks them to 2000 px JPEG, the server saves them in `~/.cache/cc-board/uploads` and deletes them after 7 days. The message carries the file paths and Claude opens them with its Read tool, so a session that is not in bypass mode may ask for permission to read that folder.
 
 ## Summaries (optional)
