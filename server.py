@@ -570,6 +570,7 @@ def send_key(sid, key):
 # session ("s"); "/model opus" typed in full also changes the default for new sessions. Every step reads the screen first.
 MODELS = ("Fable", "Opus", "Sonnet", "Haiku")  # the dialog's first model of that family is taken, so versions need no update
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+NAME_MAX = 60
 _EDGE = "\u2594\u2594\u2594"
 
 
@@ -694,6 +695,60 @@ def _typed(tmux, pane):
     return "\n".join([plain[top][1:].strip()] + [x[2:] for x in plain[top + 1:end]]).strip()
 
 
+def _clear_box(tmux, pane):
+    for _ in range(40):
+        tmux("send-keys", "-t", pane, "-N", "10", "C-u")
+        time.sleep(0.2)
+        if not _typed(tmux, pane):
+            break
+
+
+def rename(sid, name):
+    """Rename a running session with /rename, which also works while Claude is busy. Returns (status, code word)."""
+    name = " ".join("".join(c if c.isprintable() or c in "\u200d\ufe0f" else " " for c in str(name)).split())
+    if not 0 < len(name) <= NAME_MAX:
+        return 400, "badname"
+    d, tmux, pane = _pane(sid)
+    if not d:
+        return 404, "gone"
+    if d.get("name") == name:
+        return 200, name
+    if d.get("waitingFor") or d.get("status") == "waiting":
+        return 409, "waiting"
+    if not tmux:
+        return 409, "notmux"
+    cmd = "/rename " + name
+    with _SEND_LOCK:
+        try:
+            mode = _pane_mode(d, tmux, pane)
+            if mode is None:
+                return 409, "notmux"
+            if mode != "0":
+                tmux("send-keys", "-t", pane, "-X", "cancel")
+            if any(x.startswith(_EDGE) for x in tmux("capture-pane", "-p", "-t", pane).split("\n")):
+                return 409, "waiting"
+            if _typed(tmux, pane):
+                return 409, "draft"
+            tmux("send-keys", "-t", pane, "-l", "--", cmd)
+            time.sleep(0.5)
+            if "".join(_typed(tmux, pane).split()) != "".join(cmd.split()):  # a long name wraps, so spaces do not count
+                _clear_box(tmux, pane)
+                return 409, "norename"
+            tmux("send-keys", "-t", pane, "Enter")
+            end = time.time() + 5
+            while time.time() < end:  # done when Claude Code has written the new name to its registry
+                time.sleep(0.2)
+                if (_pane(sid)[0] or {}).get("name") == name:
+                    _SNAP[0] = 0.0  # the next poll shows it
+                    return 200, name
+            if _typed(tmux, pane).startswith("/rename"):
+                _clear_box(tmux, pane)
+        except (subprocess.SubprocessError, OSError, ValueError) as e:
+            print("rename:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
+            return 500, "tmux"
+    return 409, "norename"
+
+
 def stop_turn(sid, take):
     """Press Escape in a working session. Returns (status, code word), or (200, JSON {"back": text}).
     Stopped before Claude answered, Claude Code puts the prompt back in its input box, where it would be glued to the
@@ -725,11 +780,8 @@ def stop_turn(sid, take):
             if take and not before:
                 time.sleep(1.2)
                 back = _typed(tmux, pane)
-                for _ in range(40 if back else 0):
-                    tmux("send-keys", "-t", pane, "-N", "10", "C-u")
-                    time.sleep(0.2)
-                    if not _typed(tmux, pane):
-                        break
+                if back:
+                    _clear_box(tmux, pane)
         except (subprocess.SubprocessError, OSError, ValueError) as e:
             print("stop:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
             return 500, "tmux"
@@ -921,7 +973,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop"):
+        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename"):
             return self._send(404, "not found", "text/plain")
         bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
         if bad:
@@ -955,6 +1007,9 @@ class H(BaseHTTPRequestHandler):
                 return self._send(code, msg, "text/plain")
             if path == "/api/stop":
                 code, msg = stop_turn(str(req["id"]), req.get("take") is True)
+                return self._send(code, msg, "text/plain; charset=utf-8")
+            if path == "/api/rename":
+                code, msg = rename(str(req["id"]), str(req["name"]))
                 return self._send(code, msg, "text/plain; charset=utf-8")
             if path == "/api/set":
                 code, msg = set_option(str(req["id"]), str(req["what"]), str(req["value"]))
