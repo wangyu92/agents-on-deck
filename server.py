@@ -461,6 +461,7 @@ def _tmux_socket(pid):
 
 _SEND_LOCK = threading.Lock()
 _send_at = {}
+_stop_at = {}
 
 
 UP_DIR = os.path.join(SL_DIR, "uploads")  # pictures sent from the chat view; same path inside and outside the container
@@ -682,6 +683,59 @@ def set_option(sid, what, value):
     return 200, "set"
 
 
+def _typed(tmux, pane):
+    """Text in Claude Code's input box, "" when it is empty or shows only a gray hint."""
+    lines = tmux("capture-pane", "-e", "-p", "-t", pane).split("\n")
+    plain = [re.sub(r"\x1b\[[0-9;]*m", "", x).rstrip() for x in lines]
+    top = max((i for i, x in enumerate(plain) if x.startswith("\u276f")), default=None)
+    if top is None or re.search(r"\u276f\s*(\x1b\[[0-9;]*m)*\x1b\[2m", lines[top]):
+        return ""
+    end = next((i for i in range(top + 1, len(plain)) if plain[i].startswith("\u2500\u2500\u2500")), top + 1)
+    return "\n".join([plain[top][1:].strip()] + [x[2:] for x in plain[top + 1:end]]).strip()
+
+
+def stop_turn(sid, take):
+    """Press Escape in a working session. Returns (status, code word), or (200, JSON {"back": text}).
+    Stopped before Claude answered, Claude Code puts the prompt back in its input box, where it would be glued to the
+    next message. With take, that text is removed there and returned for the board's own message box."""
+    d, tmux, pane = _pane(sid)
+    if not d:
+        return 404, "gone"
+    if d.get("waitingFor"):
+        return 409, "waiting"  # Escape would answer the prompt
+    if d.get("status") != "busy":
+        return 409, "idle"
+    if not tmux:
+        return 409, "notmux"
+    back = ""
+    with _SEND_LOCK:
+        if time.time() - _stop_at.get(sid, 0) < 2:  # two Escapes in a row open the rewind menu
+            return 429, "fast"
+        try:
+            mode = _pane_mode(d, tmux, pane)
+            if mode is None:
+                return 409, "notmux"
+            if mode != "0":
+                tmux("send-keys", "-t", pane, "-X", "cancel")
+            if any(x.startswith(_EDGE) for x in tmux("capture-pane", "-p", "-t", pane).split("\n")):
+                return 409, "waiting"  # Escape would only close the open dialog
+            before = _typed(tmux, pane)
+            _stop_at[sid] = time.time()
+            tmux("send-keys", "-t", pane, "Escape")
+            if take and not before:
+                time.sleep(1.2)
+                back = _typed(tmux, pane)
+                for _ in range(40 if back else 0):
+                    tmux("send-keys", "-t", pane, "-N", "10", "C-u")
+                    time.sleep(0.2)
+                    if not _typed(tmux, pane):
+                        break
+        except (subprocess.SubprocessError, OSError, ValueError) as e:
+            print("stop:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
+            return 500, "tmux"
+    return 200, json.dumps({"back": back}, ensure_ascii=False)
+
+
 def send_text(sid, text, pics=()):
     """Type text into the tmux pane of session sid and press Enter. Returns (status, code word for the screen)."""
     text = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
@@ -867,7 +921,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set"):
+        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop"):
             return self._send(404, "not found", "text/plain")
         bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
         if bad:
@@ -899,6 +953,9 @@ class H(BaseHTTPRequestHandler):
             if path == "/api/key":
                 code, msg = send_key(str(req["id"]), str(req["key"]))
                 return self._send(code, msg, "text/plain")
+            if path == "/api/stop":
+                code, msg = stop_turn(str(req["id"]), req.get("take") is True)
+                return self._send(code, msg, "text/plain; charset=utf-8")
             if path == "/api/set":
                 code, msg = set_option(str(req["id"]), str(req["what"]), str(req["value"]))
                 return self._send(code, msg, "text/plain")
