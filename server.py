@@ -31,6 +31,21 @@ def _load_summarizer():
 
 
 
+PUSH = None
+
+
+def _load_push():
+    """Notifications are on only when the cryptography package is present."""
+    global PUSH
+    try:
+        import push
+        PUSH = push.Push(os.path.join(SL_DIR, "push"), os.environ.get("CCB_PUSH_CONTACT", "").strip() or "mailto:cc-board@example.com")
+    except Exception as e:
+        print("notifications off:", repr(e)[:200], flush=True)
+        return
+    _watch()
+
+
 HOME = os.path.expanduser("~")
 SESS_DIR = os.path.join(HOME, ".claude", "sessions")
 SL_DIR = os.path.join(HOME, ".cache", "cc-board")
@@ -55,6 +70,7 @@ DONE_MIN = _num("CCB_DONE_MIN", 120)          # "just finished" lasts this long 
 OLD_HOURS = _num("CCB_OLD_HOURS", 24)         # idle sessions older than this move to the last section
 REMIND_MIN = _num("CCB_REMIND_MIN", 5)        # chime again this often while a session needs you (0 = once)
 POLL_SEC = max(1, _num("CCB_POLL_SEC", 3))    # screen refresh interval
+PUSH_DONE_MIN = _num("CCB_PUSH_DONE_MIN", 1)  # notify about a finished turn only if it took at least this long
 AGENT_STALE_MIN = _num("CCB_AGENT_STALE_MIN", 30)  # a subagent with no activity this long counts as finished
 DONE_MS = DONE_MIN * 60 * 1000
 CONFIG = json.dumps({"doneMin": DONE_MIN, "oldHours": OLD_HOURS, "remindMin": REMIND_MIN, "pollSec": POLL_SEC})
@@ -828,6 +844,100 @@ def send_text(sid, text, pics=()):
     return 200, "sent"
 
 
+# Notifications. The same two moments as the sounds on the screen, but watched here, since the screen may be closed.
+PUSH_TEXT = {
+    "en": {"permission prompt": "Needs approval", "input needed": "Needs an answer", "sandbox request": "Sandbox approval",
+           "worker request": "Worker request", "goal proposal": "Goal proposal", "ask": "Needs you", "done": "Done in %s",
+           "shell": "Replied after %s, background work still running", "min": "%d min", "sec": "%d s",
+           "test": "Notifications are on", "testBody": "You will hear from sessions that need you or have finished."},
+    "ko": {"permission prompt": "승인 필요", "input needed": "답 필요", "sandbox request": "샌드박스 승인 필요",
+           "worker request": "작업자 요청", "goal proposal": "목표 제안 확인", "ask": "확인 필요", "done": "끝남, %s 걸림",
+           "shell": "답함, %s 걸림. 백그라운드 작업은 계속 중", "min": "%d분", "sec": "%d초",
+           "test": "알림이 켜졌습니다", "testBody": "세션이 확인을 기다리거나 작업을 끝내면 알려 드립니다."},
+}
+
+
+def _watch_step(seen, now, first=False):
+    """Compare the sessions with the last look. Returns the events to notify about: [(kind, record, seconds, transcript path)].
+    seen: pid -> {"busy": start of the turn, "work": start of the first turn if background work has kept it going, "quiet": when it ended, "ask": [waitingFor, since when, notified]}"""
+    out, pids = [], set()
+    for f in glob.glob(os.path.join(SESS_DIR, "*.json")):
+        d = _load(f)
+        if not d or not isinstance(d.get("pid"), int) or not alive(d["pid"]):
+            continue
+        pid, sid, st, wait = d["pid"], d.get("sessionId") or "", d.get("status"), d.get("waitingFor")
+        pids.add(pid)
+        was = seen.setdefault(pid, {"busy": None, "work": None, "quiet": None, "ask": None})
+        if not wait and st == "waiting":
+            wait = "ask"
+        if wait == DIALOG:  # a menu the user opened
+            wait = None
+        if not wait:
+            was["ask"] = None
+        elif not was["ask"] or was["ask"][0] != wait:
+            was["ask"] = [wait, now, first]  # prompts already open when the server starts are old news
+        elif not was["ask"][2] and now - was["ask"][1] >= 4:  # not answered on the spot
+            was["ask"][2] = True
+            out.append((wait, d, 0, _find_jsonl(sid)))
+        if st == "busy":
+            was["busy"], was["quiet"] = was["busy"] or now, None
+            was["work"] = was["work"] or now
+        elif was["busy"] and not wait and st != "waiting":
+            was["quiet"] = was["quiet"] or now
+            if now - was["quiet"] < 4:  # a queued message may start the next turn
+                continue
+            took, jp = was["quiet"] - was["busy" if st == "shell" else "work"], _find_jsonl(sid)
+            if jp and running_agents(jp):  # Claude goes on when they report back
+                continue
+            was["busy"] = was["quiet"] = None
+            if st != "shell":  # with a shell still running, its result will come in a later, often short, turn
+                was["work"] = None
+            if took >= PUSH_DONE_MIN * 60:
+                out.append(("shell" if st == "shell" else "done", d, took, jp))
+        elif st == "idle" and not wait:
+            was["work"] = None
+    for pid in set(seen) - pids:
+        del seen[pid]
+    return out
+
+
+def _push_message(kind, d, took, jp, lang):
+    t, info = PUSH_TEXT[lang], {}
+    try:
+        info = _transcript(jp)[0] if jp else {}
+    except Exception:  # a changed transcript format must not stop the notification
+        pass
+    if kind in ("done", "shell"):
+        head = t[kind] % (t["min"] % round(took / 60) if took >= 60 else t["sec"] % took)
+        more = info.get("lastText")
+    else:
+        head, more = t.get(kind, t["ask"]), info.get("currentTool")
+    sid = d.get("sessionId") or ""
+    return {"title": d.get("name") or sid[:8], "body": head + ("\n" + _clip(more, 140) if more else ""), "id": sid}
+
+
+def _interrupted(jp):
+    """True if the last turn was stopped with Escape."""
+    try:
+        ms = [m for m in transcript.conversation(jp, 10)["messages"] if m["role"] != "out"] if jp else []
+        return bool(ms) and ms[-1].get("kind") == "stop"
+    except Exception:
+        return False
+
+
+def _watch():
+    seen = {}
+    _watch_step(seen, time.time(), True)
+    while True:
+        time.sleep(2)
+        try:
+            for kind, d, took, jp in _watch_step(seen, time.time()):
+                if PUSH.devices and not (kind in ("done", "shell") and _interrupted(jp)):
+                    PUSH.notify(lambda lang: _push_message(kind, d, took, jp, lang))
+        except Exception as e:
+            print("watch:", repr(e)[:200], flush=True)
+
+
 def plan_limits(saved):
     """Current plan limits from the saved statusline JSONs. An idle session can save its old numbers again, so the
     newest file is not always right. Use only grows until a reset: take the latest window, then its highest value."""
@@ -900,7 +1010,7 @@ def snapshot():
         ui_ver = int(os.path.getmtime(os.path.join(HERE, "index.html")))
     except OSError:
         ui_ver = None
-    return {"now": int(time.time() * 1000), "limits": limits, "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today()}
+    return {"now": int(time.time() * 1000), "limits": limits, "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
 
 
 _SNAP_LOCK = threading.Lock()
@@ -973,12 +1083,12 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename"):
+        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename", "/api/push"):
             return self._send(404, "not found", "text/plain")
         bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
         if bad:
             return self._send(bad[0], bad[1], "text/plain")
-        if not self._can_send():
+        if path != "/api/push" and not self._can_send():
             return self._send(403, "off", "text/plain")
         # Block cross-site posts: JSON or image only (forces a CORS preflight, which this server never approves) and same origin
         origin = self.headers.get("Origin", "")
@@ -1002,6 +1112,20 @@ class H(BaseHTTPRequestHandler):
             if not 0 < n <= 40000:
                 return self._send(400, "length", "text/plain")
             req = json.loads(self.rfile.read(n))
+            if path == "/api/push":  # {"sub": subscription, "lang", "test"} turns a device on, {"off": endpoint} turns it off
+                if not PUSH:
+                    return self._send(404, "nopush", "text/plain")
+                if "off" in req:
+                    PUSH.remove(str(req["off"]))
+                    return self._send(200, "off", "text/plain")
+                url = PUSH.add(req["sub"], req.get("lang"))
+                if not url:
+                    return self._send(400, "badsub", "text/plain")
+                if req.get("test") is True:
+                    t = PUSH_TEXT[PUSH.devices[url]["lang"]]
+                    if not 200 <= PUSH.send(url, {"title": t["test"], "body": t["testBody"], "id": ""}) < 300:
+                        return self._send(502, "pushfail", "text/plain")
+                return self._send(200, "on", "text/plain")
             if path == "/api/key":
                 code, msg = send_key(str(req["id"]), str(req["key"]))
                 return self._send(code, msg, "text/plain")
@@ -1072,6 +1196,7 @@ if __name__ == "__main__":
     srv = ThreadingHTTPServer((HOST, PORT), H)
     print("cc-board on http://%s:%d (auth=%s, lang=%s, send=%s)" % (HOST, PORT, AUTH_MODE, LANG, SEND_MODE), flush=True)
     threading.Thread(target=_load_summarizer, daemon=True).start()
+    threading.Thread(target=_load_push, daemon=True).start()
     threading.Thread(target=_prewarm_flows, daemon=True).start()
     threading.Thread(target=_clean_pictures, daemon=True).start()
     srv.serve_forever()

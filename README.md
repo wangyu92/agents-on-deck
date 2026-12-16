@@ -58,6 +58,8 @@ The container uses `restart: unless-stopped`, so it comes back after a reboot. R
 | `CCB_OLD_HOURS` | `24` | Hours after which an idle session moves to "Idle, older" |
 | `CCB_REMIND_MIN` | `5` | Minutes between repeat chimes while a session needs you (`0` = once) |
 | `CCB_POLL_SEC` | `3` | Seconds between screen refreshes |
+| `CCB_PUSH_DONE_MIN` | `1` | Notify about a finished turn only if it took at least this many minutes (`0` = always) |
+| `CCB_PUSH_CONTACT` | placeholder | Contact address (`mailto:` or `https:`) that push services see |
 | `CCB_AGENT_STALE_MIN` | `30` | Minutes without activity after which a subagent counts as finished |
 
 ## Access key and remote viewing
@@ -134,6 +136,7 @@ Items 1 and 3 are undocumented Claude Code internals. If Claude Code changes the
 | `transcript.py` | Reads the end of each transcript |
 | `tokens.py` | Token counts per session and per day |
 | `summarizer.py` | One-line summaries with the Claude API (optional) |
+| `push.py` | Push notifications (optional) |
 | `index.html` | The whole UI (no build step) |
 | `hooks/statusline-tee.sh` | Saves the statusline JSON |
 | `docs/demo.py` | Demo server with fake sessions |
@@ -144,6 +147,7 @@ Items 1 and 3 are undocumented Claude Code internals. If Claude Code changes the
 - `?lang=en` or `?lang=ko` switches the language on that device and remembers it. Otherwise `CCB_LANG` decides.
 - `?open=app` opens sessions in the Claude desktop app, `?open=web` opens them on claude.ai. Saved on that device. By default Mac and Windows use the app and other devices use the web.
 - `?theme=a|c|0` picks another design; `?theme=auto` returns to the default (paper layout that follows dark mode).
+- Alerts: push notifications, also with the board closed. They come when a session needs you (not for menus you opened yourself) and when a turn of at least a minute ends (`CCB_PUSH_DONE_MIN`); turns you stopped are left out. Tapping one opens that session. The button sends a test at once. It needs an https address; on iPhone and iPad, add the board to the Home Screen and turn alerts on in that app (iOS 16.4 or later). The text (session name, last reply) is encrypted for the device and passes through the push service of the browser maker (Apple, Google, Mozilla, Microsoft). Without Docker, run `pip install cryptography`; otherwise the button is hidden.
 - Sound: two high notes when a session needs you, one low note when one finishes. While a session still needs you, it chimes again every 5 minutes (`CCB_REMIND_MIN`). Browsers require one tap on the sound button before it can play.
 
 ## License

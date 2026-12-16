@@ -58,6 +58,8 @@ English: [README.md](README.md)
 | `CCB_OLD_HOURS` | `24` | 쉬는 세션을 마지막 구역으로 옮기는 기준(시간) |
 | `CCB_REMIND_MIN` | `5` | 확인 필요가 남아 있을 때 다시 울리는 간격(분, `0`이면 한 번만) |
 | `CCB_POLL_SEC` | `3` | 화면을 새로 고치는 간격(초) |
+| `CCB_PUSH_DONE_MIN` | `1` | 이 시간(분) 이상 걸린 작업이 끝났을 때만 알림을 보냅니다(`0`이면 항상) |
+| `CCB_PUSH_CONTACT` | 임시 주소 | 푸시 서버에 보이는 연락처(`mailto:` 또는 `https:`) |
 | `CCB_AGENT_STALE_MIN` | `30` | 이 시간(분) 동안 기록이 없는 서브에이전트는 끝난 것으로 봅니다 |
 
 ## 접속 키와 외부 접속
@@ -134,6 +136,7 @@ CCB_AUTH=always python3 -I ~/cc-board/server.py
 | `transcript.py` | transcript 끝부분 읽기 |
 | `tokens.py` | 세션별, 날짜별 토큰 세기 |
 | `summarizer.py` | Claude API 한 줄 요약(선택) |
+| `push.py` | 푸시 알림(선택) |
 | `index.html` | 화면 전부(빌드 없음) |
 | `hooks/statusline-tee.sh` | statusline JSON 저장 |
 | `docs/demo.py` | 가짜 세션을 보여 주는 미리 보기 서버 |
@@ -145,6 +148,7 @@ CCB_AUTH=always python3 -I ~/cc-board/server.py
 
 - 주소 끝 `?open=app`으로 세션을 Claude 데스크톱 앱에서, `?open=web`으로 claude.ai에서 엽니다. 이 기기에 저장되고, 고른 적이 없으면 맥과 윈도우는 앱, 다른 기기는 웹으로 엽니다.
 - 주소 끝 `?theme=a|c|0`으로 다른 디자인을 고르고, `?theme=auto`로 기본(종이 배치, 다크 모드 따라감)으로 돌아옵니다.
+- 알림: 상태판을 닫아 두어도 오는 푸시 알림입니다. 세션이 확인을 기다릴 때(직접 연 메뉴는 제외)와 1분(`CCB_PUSH_DONE_MIN`) 이상 걸린 작업이 끝났을 때 오고, 직접 중단한 작업은 알리지 않습니다. 알림을 누르면 그 세션이 열립니다. 버튼을 켜면 시험 알림이 바로 옵니다. https 주소가 필요하고, 아이폰과 아이패드는 홈 화면에 추가한 앱에서 켜야 합니다(iOS 16.4 이상). 내용(세션 이름, 마지막 답)은 그 기기만 풀 수 있게 암호화되어 브라우저 회사(Apple, Google, Mozilla, Microsoft)의 푸시 서버를 거칩니다. Docker 없이 쓸 때는 `pip install cryptography`가 필요하고, 없으면 버튼이 나오지 않습니다.
 - 소리: 확인 필요가 되면 높은 음 두 번, 끝나면 낮은 음 하나. 확인 필요가 남아 있으면 5분(`CCB_REMIND_MIN`)마다 다시 울립니다. 브라우저 정책 때문에 화면의 소리 버튼을 한 번 눌러야 켜집니다.
 
 ## 라이선스

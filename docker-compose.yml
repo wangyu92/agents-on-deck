@@ -25,6 +25,8 @@ services:
       CCB_REMIND_MIN: ${CCB_REMIND_MIN:-5}
       CCB_POLL_SEC: ${CCB_POLL_SEC:-3}
       CCB_AGENT_STALE_MIN: ${CCB_AGENT_STALE_MIN:-30}
+      CCB_PUSH_DONE_MIN: ${CCB_PUSH_DONE_MIN:-1}
+      CCB_PUSH_CONTACT: ${CCB_PUSH_CONTACT:-}
     working_dir: /app
     command: ["python", "-I", "/app/server.py"]
     volumes:
