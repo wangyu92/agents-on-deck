@@ -6,8 +6,9 @@ It merges three data sources.
 2. ~/.cache/cc-board/*.json   : copies of the statusline JSON (context %, cost, plan limits, model, effort)
 3. ~/.claude/projects/*/<id>.jsonl : end of the transcript (summary, last prompt, running tool, last reply)
 """
-import base64, glob, hmac, io, json, os, re, secrets, shutil, subprocess, sys, threading, time
+import base64, glob, hmac, io, json, os, re, secrets, shutil, subprocess, sys, threading, time, unicodedata
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # find sibling modules even under python -I
 import transcript  # noqa: E402
@@ -552,8 +553,9 @@ _send_at = {}
 _stop_at = {}
 
 
-UP_DIR = os.path.join(SL_DIR, "uploads")  # pictures sent from the chat view; same path inside and outside the container
+UP_DIR = os.path.join(SL_DIR, "uploads")  # pictures and files sent from the chat view; same path inside and outside the container
 UP_MAX = 10_000_000
+FILE_MAX = 50_000_000
 UP_DAYS = 7
 PICS_MAX = 6
 _PIC_NAME = re.compile(transcript.PIC_NAME)
@@ -571,13 +573,46 @@ def save_picture(data):
     return name
 
 
+def _is_file(name):
+    """Whether an upload is a file that kept its own name. Pictures are only a stamp and .jpg or .png."""
+    return name[32:33] == "-"
+
+
+def save_file(stream, size, name):
+    """Store an upload of any type, piece by piece. Returns its file name, or None if the upload broke off."""
+    name = re.sub(r"[^\w.()+,-]+", "_", unicodedata.normalize("NFC", name.replace("\\", "/").rpartition("/")[2])) or "file"
+    stem, dot, ext = name.rpartition(".")
+    if not dot or len(ext) > 12:
+        stem, dot, ext = name, "", ""
+    while len((stem + dot + ext).encode()) > 180:  # file systems allow 255 bytes, and the stamp needs 33
+        stem = stem[:-1]
+    os.makedirs(UP_DIR, mode=0o700, exist_ok=True)
+    name = "%s-%s-%s" % (time.strftime("%Y%m%d-%H%M%S"), os.urandom(8).hex(), stem + dot + ext)
+    path, left = os.path.join(UP_DIR, name), size
+    try:
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
+            while left:
+                part = stream.read(min(left, 1 << 18))
+                if not part:
+                    break
+                fh.write(part)
+                left -= len(part)
+    except OSError:
+        left = -1
+        raise
+    finally:
+        if left and os.path.exists(path):
+            os.remove(path)
+    return None if left else name
+
+
 def _picture_path(name):
     path = os.path.join(UP_DIR, name)
     return path if _PIC_NAME.fullmatch(name) and os.path.isfile(path) else None
 
 
 def _clean_pictures():
-    """Delete pictures older than UP_DAYS, checked every hour."""
+    """Delete pictures and files older than UP_DAYS, checked every hour."""
     while True:
         try:
             for name in os.listdir(UP_DIR) if os.path.isdir(UP_DIR) else []:
@@ -959,7 +994,7 @@ def send_text(sid, text, pics=()):
     paths = [_picture_path(p) for p in pics]
     if None in paths:
         return 400, "nopic"
-    text = "\n".join(([text] if text else []) + [transcript.PIC_LINE + p for p in paths])
+    text = "\n".join(([text] if text else []) + [(transcript.FILE_LINE if _is_file(n) else transcript.PIC_LINE) + p for n, p in zip(pics, paths)])
     d, tmux, pane = _pane(sid)
     if not d:
         return 404, "gone"
@@ -1230,17 +1265,21 @@ class H(BaseHTTPRequestHandler):
             return self._send(bad[0], bad[1], "text/plain")
         if path != "/api/push" and not self._can_send():
             return self._send(403, "off", "text/plain")
-        # Block cross-site posts: JSON or image only (forces a CORS preflight, which this server never approves) and same origin
+        # Block cross-site posts: JSON, image or octet-stream only (forces a CORS preflight, which this server never approves) and same origin
         origin = self.headers.get("Origin", "")
-        if not self.headers.get("Content-Type", "").startswith("image/" if path == "/api/upload" else "application/json") or \
+        if not self.headers.get("Content-Type", "").startswith(("image/", "application/octet-stream") if path == "/api/upload" else "application/json") or \
                 (origin and origin.split("://", 1)[-1] != self.headers.get("Host", "")):
             return self._send(403, "origin", "text/plain")
         if path == "/api/upload":
             try:
                 n = int(self.headers.get("Content-Length", "0"))
-                if not 0 < n <= UP_MAX:
+                is_file = not self.headers["Content-Type"].startswith("image/")
+                if not 0 < n <= (FILE_MAX if is_file else UP_MAX):
                     return self._send(413, "big", "text/plain")
                 self.connection.settimeout(60)
+                if is_file:
+                    name = save_file(self.rfile, n, unquote(self.headers.get("X-Name", "")))
+                    return self._send(200, name, "text/plain; charset=utf-8") if name else self._send(400, "upload", "text/plain")
                 data = self.rfile.read(n)
                 name = save_picture(data) if len(data) == n else None
             except (ValueError, OSError) as e:
@@ -1383,7 +1422,7 @@ class H(BaseHTTPRequestHandler):
             self._send(200, json.dumps({**d, "sig": sig, "canSend": self._can_send(), "queued": self._queued(sid, jp), "screen": dialog_screen(sid) if self._can_send() else None}, ensure_ascii=False), "application/json; charset=utf-8")
         elif path.startswith("/api/pic/"):  # a picture sent from the board
             pic = _picture_path(path[len("/api/pic/"):])
-            if not pic:
+            if not pic or _is_file(os.path.basename(pic)):
                 return self._send(404, "not found", "text/plain")
             with open(pic, "rb") as fh:
                 self._send(200, fh.read(), "image/png" if pic.endswith("png") else "image/jpeg")

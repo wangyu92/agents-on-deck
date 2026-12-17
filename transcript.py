@@ -45,16 +45,18 @@ def _tool_label(block):
     return name
 
 
-# Pictures sent from the board: the message carries one such line per picture, with the path of the saved file
+# Pictures and files sent from the board: the message carries one such line for each, with the path of the saved file.
+# A file keeps its own name after the stamp; it has no spaces (see server.save_file)
 PIC_LINE = "Attached image: "
-PIC_NAME = r"\d{8}-\d{6}-[0-9a-f]{16}\.(?:jpg|png)"
-_PIC = re.compile(r"^" + PIC_LINE + r"/[^\n]*/cc-board/uploads/(" + PIC_NAME + r")[ \t]*$\n?", re.M)
-_PIC_LOOSE = re.compile(PIC_LINE + r"/\S*")  # also matches a path that was cut short
-_PIC_WORD = "(사진)" if os.environ.get("CCB_LANG", "").strip().lower().startswith("ko") else "(picture)"
+FILE_LINE = "Attached file: "
+PIC_NAME = r"\d{8}-\d{6}-[0-9a-f]{16}(?:\.(?:jpg|png)|-[^\s/]+)"
+_PIC = re.compile(r"^Attached (?:image|file): /[^\n]*/cc-board/uploads/(" + PIC_NAME + r")[ \t]*$\n?", re.M)
+_PIC_LOOSE = re.compile(r"Attached (image|file): /\S*")  # also matches a path that was cut short
+_PIC_WORD = {"image": "(사진)", "file": "(파일)"} if os.environ.get("CCB_LANG", "").strip().lower().startswith("ko") else {"image": "(picture)", "file": "(file)"}
 
 
 def _no_paths(text):
-    return _PIC_LOOSE.sub(_PIC_WORD, text)
+    return _PIC_LOOSE.sub(lambda m: _PIC_WORD[m[1]], text)
 
 
 # Replies to selected parts of a message, as the Claude app and this board send them: the marker, "> " lines, the comment
