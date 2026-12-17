@@ -95,6 +95,7 @@ Set `CCB_SEND` in `.env` and run `./start.sh`. The Messages view then has a box 
 - The line above the message box shows the state and how full the context is. While Claude works it has a Stop button (two taps), the same as Esc in the terminal. A prompt stopped before any answer goes back into the message box. Messages waiting in the queue still run.
 - Rename: tap the session name or the pencil next to it. It runs `/rename` in the terminal, also while Claude is working, and is refused if that terminal has unsent text.
 - Model and effort: the button above the message box (for example "Opus 5.5 · medium") changes them for that session only; the default for new sessions stays. It works the `/model` and `/effort` dialogs in the terminal, and stops if that terminal has unsent text.
+- Quote: select text in the Messages view and press `Quote selection`. It goes into the message box with `> ` in front of each line, after anything you had typed.
 - Pictures: use the picture button, paste, or drop files on the chat (up to 6 per message). The browser shrinks them to 2000 px JPEG, the server saves them in `~/.cache/cc-board/uploads` and deletes them after 7 days. The message carries the file paths and Claude opens them with its Read tool, so a session that is not in bypass mode may ask for permission to read that folder.
 
 ## Summaries (optional)
