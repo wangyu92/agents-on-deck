@@ -349,6 +349,66 @@ def conversation(path, limit=40, seconds=3.0):
         return {"messages": out, "more": more}
 
 
+_QUEUE_LOCK = threading.Lock()
+_QUEUE = {}  # path -> {"off": bytes read, "items": [...], "popped": [...]}
+
+
+def _queue(path):
+    """Follow the queue entries of a transcript: messages sent while Claude works, until Claude takes them."""
+    st, size = _QUEUE.get(path), os.path.getsize(path)
+    if st is None or size < st["off"]:
+        st = _QUEUE[path] = {"off": max(0, size - TAIL_BYTES), "items": [], "popped": []}
+    with open(path, "rb") as fh:
+        fh.seek(st["off"])
+        for raw in fh:
+            if not raw.endswith(b"\n"):
+                break
+            st["off"] += len(raw)
+            if b'"queue-operation"' not in raw:
+                continue
+            try:
+                d = json.loads(raw)
+            except ValueError:  # the first line read may be cut
+                continue
+            if d.get("type") != "queue-operation":
+                continue
+            op, c, items = d.get("operation"), d.get("content"), st["items"]
+            c = c if isinstance(c, str) else None
+            if op == "enqueue":
+                items.append({"q": str(d.get("timestamp")), "raw": c})
+                del items[:-100]
+                continue
+            # "dequeue" does not say which one: Claude Code takes the user's messages before background notices
+            i = next((i for i, x in enumerate(items) if (x["raw"] == c if c is not None else not _is_notice(x["raw"]))), 0 if c is None and items else None)
+            if i is not None:
+                items.pop(i)
+            if op == "popAll" and c is not None:
+                st["popped"] = (st["popped"] + [(st["off"], c)])[-100:]
+    for k in list(_QUEUE)[:-50]:
+        del _QUEUE[k]
+    return st
+
+
+def _is_notice(raw):
+    return bool(raw) and raw.lstrip().startswith("<task-notification")
+
+
+def queued(path):
+    """Messages still waiting: [{"q": id, "raw", "text", "pics"}]. raw is None for one whose content is not recorded."""
+    with _QUEUE_LOCK:
+        items = [dict(x) for x in _queue(path)["items"] if not _is_notice(x["raw"])]
+    for x in items:
+        x["pics"] = _PIC.findall(x["raw"] or "")
+        x["text"] = _PIC.sub("", x["raw"] or "").strip()
+    return items
+
+
+def popped(path, after):
+    """Messages taken back out of the queue into the input box after byte `after` of the transcript."""
+    with _QUEUE_LOCK:
+        return [c for off, c in _queue(path)["popped"] if off > after]
+
+
 _TURNS_LOCK = threading.Lock()
 _TURNS = {}  # path -> {"off": bytes read, "turns": [...]}; the whole file is read once, then only new lines
 

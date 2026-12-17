@@ -876,6 +876,77 @@ def stop_turn(sid, take):
     return 200, json.dumps({"back": back}, ensure_ascii=False)
 
 
+def _submit(tmux, pane, text):
+    for i, line in enumerate(text.split("\n")):
+        if i:
+            tmux("send-keys", "-t", pane, "C-j")  # a new line inside Claude Code's input box
+        if line:
+            tmux("send-keys", "-t", pane, "-l", "--", line)
+    time.sleep(0.3)  # let the input box take the text before Enter
+    tmux("send-keys", "-t", pane, "Enter")
+
+
+def _waiting(d, jp):
+    """Messages sent to a working session that Claude has not taken yet."""
+    if not jp or not d or d.get("status") != "busy":
+        return []
+    start = d.get("startedAt") or 0  # entries of an earlier process never ran
+    return [x for x in transcript.queued(jp) if x["q"] >= time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(start / 1000))]
+
+
+def cancel_queued(sid, q):
+    """Take one waiting message back. Returns (status, code word), or (200, JSON {"text", "pics"}).
+    Claude Code only takes back all of them at once (Up in an empty input box), so the others are sent again in order.
+    What really came back is read from the transcript, not from the screen."""
+    d, tmux, pane = _pane(sid)
+    if not d:
+        return 404, "gone"
+    if d.get("waitingFor") or d.get("status") == "waiting":
+        return 409, "waiting"
+    if not tmux:
+        return 409, "notmux"
+    jp = _find_jsonl(sid)
+    with _SEND_LOCK:
+        try:
+            items = _waiting(d, jp)
+            one = next((x for x in items if x["q"] == q), None)
+            if not one:
+                return 409, "taken"
+            if any(x["raw"] is None or "[Image #" in x["raw"] for x in items):
+                return 409, "mixed"  # could not be typed again
+            mode = _pane_mode(d, tmux, pane)
+            if mode is None:
+                return 409, "notmux"
+            if mode != "0":
+                tmux("send-keys", "-t", pane, "-X", "cancel")
+            if any(x.startswith(_EDGE) for x in tmux("capture-pane", "-p", "-t", pane).split("\n")):
+                return 409, "waiting"
+            if _typed(tmux, pane):
+                return 409, "draft"
+            after = os.path.getsize(jp)
+            tmux("send-keys", "-t", pane, "Up")
+            back, end = [], time.time() + 2.5
+            while not back and time.time() < end:
+                time.sleep(0.15)
+                back = transcript.popped(jp, after)
+            if back:
+                time.sleep(0.3)
+                back = transcript.popped(jp, after)
+            _clear_box(tmux, pane)  # without a match Up has brought up an older message: clear that too
+            if _typed(tmux, pane):
+                return 500, "tmux"  # everything is still in the terminal's box
+            found = one["raw"] in back
+            if found:
+                back.remove(one["raw"])
+            for text in back:
+                _submit(tmux, pane, text)
+                time.sleep(0.5)
+        except (subprocess.SubprocessError, OSError, ValueError) as e:
+            print("cancel:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
+            return 500, "tmux"
+    return (200, json.dumps({"text": one["text"], "pics": one["pics"]}, ensure_ascii=False)) if found else (409, "taken")
+
+
 TEXT_MAX = 16000  # quotes of earlier messages make a message long
 
 
@@ -905,13 +976,7 @@ def send_text(sid, text, pics=()):
                 return 409, "notmux"
             if mode != "0":  # scrolled back: keys would go to copy mode instead of the session
                 tmux("send-keys", "-t", pane, "-X", "cancel")
-            for i, line in enumerate(text.split("\n")):
-                if i:
-                    tmux("send-keys", "-t", pane, "C-j")  # a new line inside Claude Code's input box
-                if line:
-                    tmux("send-keys", "-t", pane, "-l", "--", line)
-            time.sleep(0.3)  # let the input box take the text before Enter
-            tmux("send-keys", "-t", pane, "Enter")
+            _submit(tmux, pane, text)
         except (subprocess.SubprocessError, OSError, ValueError) as e:
             print("send:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
             return 500, "tmux"
@@ -1158,7 +1223,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename", "/api/push"):
+        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename", "/api/cancel", "/api/push"):
             return self._send(404, "not found", "text/plain")
         bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
         if bad:
@@ -1207,6 +1272,9 @@ class H(BaseHTTPRequestHandler):
             if path == "/api/stop":
                 code, msg = stop_turn(str(req["id"]), req.get("take") is True)
                 return self._send(code, msg, "text/plain; charset=utf-8")
+            if path == "/api/cancel":
+                code, msg = cancel_queued(str(req["id"]), str(req["q"]))
+                return self._send(code, msg, "text/plain; charset=utf-8")
             if path == "/api/rename":
                 code, msg = rename(str(req["id"]), str(req["name"]))
                 return self._send(code, msg, "text/plain; charset=utf-8")
@@ -1218,6 +1286,14 @@ class H(BaseHTTPRequestHandler):
             return self._send(400, "bad json", "text/plain")
         code, msg = send_text(sid, text, pics)
         self._send(code, msg, "text/plain")
+
+    def _queued(self, sid, jp):
+        if not jp or not self._can_send():
+            return []
+        try:
+            return [{k: x[k] for k in ("q", "text", "pics")} for x in _waiting(_pane(sid)[0], jp) if x["raw"]]
+        except OSError:
+            return []
 
     def _media(self):
         from urllib.parse import parse_qs, quote
@@ -1304,7 +1380,7 @@ class H(BaseHTTPRequestHandler):
                 d = {"same": True}
             else:
                 d["messages"] = _with_media(sid, jp, ms)
-            self._send(200, json.dumps({**d, "sig": sig, "canSend": self._can_send(), "screen": dialog_screen(sid) if self._can_send() else None}, ensure_ascii=False), "application/json; charset=utf-8")
+            self._send(200, json.dumps({**d, "sig": sig, "canSend": self._can_send(), "queued": self._queued(sid, jp), "screen": dialog_screen(sid) if self._can_send() else None}, ensure_ascii=False), "application/json; charset=utf-8")
         elif path.startswith("/api/pic/"):  # a picture sent from the board
             pic = _picture_path(path[len("/api/pic/"):])
             if not pic:
