@@ -57,6 +57,24 @@ def _no_paths(text):
     return _PIC_LOOSE.sub(_PIC_WORD, text)
 
 
+# Replies to selected parts of a message, as the Claude app and this board send them: the marker, "> " lines, the comment
+_REP_FLAT = re.compile(r"<!-- reply ?\d* --> > .*?(?<=[^\s>])  (?=[^\s>])")  # in "last-prompt" entries line breaks are spaces
+_REP_MARK = re.compile(r"^<!-- reply ?\d* -->[ \t]*\n((?:>.*(?:\n|$))+)", re.M)
+
+
+def _no_quotes(text):
+    """The user's own words of a one-line prompt. If only a quote is left (it was cut short), the quote."""
+    if not text.startswith("<!-- reply"):
+        return text
+    own = re.sub(r"<!-- reply.*", "", _REP_FLAT.sub("", text)).strip(" …")
+    return own or re.sub(r"<!-- reply ?\d* -->\s*", "", text)
+
+
+def _cut_quotes(text):
+    """Long quotes shortened, so that the comments below them still fit."""
+    return _REP_MARK.sub(lambda m: (m[1] if len(m[1]) <= 300 else m[1][:300] + "…\n"), text)
+
+
 def summarize(path):
     info = {
         "lastPrompt": None, "awaySummary": None, "awayAt": None,
@@ -72,7 +90,7 @@ def summarize(path):
     for d in _tail_lines(path):
         t = d.get("type")
         if t == "last-prompt":
-            info["lastPrompt"] = _short(_no_paths(str(d.get("lastPrompt") or "")), 160)
+            info["lastPrompt"] = _short(_no_quotes(_no_paths(str(d.get("lastPrompt") or ""))), 160)
             info["_fullPrompt"] = _no_paths(str(d.get("lastPrompt") or ""))[:3000]
         elif t == "custom-title":
             info["title"] = d.get("customTitle")
@@ -210,7 +228,7 @@ def _chat_items(raw, off):
             pics = _PIC.findall(text)
             if pics:
                 text = _PIC.sub("", text).strip()
-            add("user", text[:6000], **({"images": images} if images else {}), **({"pics": pics} if pics else {}))
+            add("user", text[:20000], **({"images": images} if images else {}), **({"pics": pics} if pics else {}))
     elif t == "assistant":
         for b in c if isinstance(c, list) else []:
             if isinstance(b, dict) and b.get("type") == "text" and b.get("text", "").strip():
@@ -341,7 +359,7 @@ def _turns(path, limit):
                     continue
                 text = "\n".join(x for x in texts if x and not _is_command(x) and not x.startswith("[Request interrupted")).strip()
                 if text:
-                    out.append({"at": d.get("timestamp"), "prompt": _no_paths(text)[:2500], "replies": [], "tools": 0,
+                    out.append({"at": d.get("timestamp"), "prompt": _cut_quotes(_no_paths(text))[:2500], "replies": [], "tools": 0,
                                 "notice": text.startswith("<task-notification")})  # a background task reporting back, not the user
                     del out[:-200]
             elif out:

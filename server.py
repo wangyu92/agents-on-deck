@@ -804,11 +804,14 @@ def stop_turn(sid, take):
     return 200, json.dumps({"back": back}, ensure_ascii=False)
 
 
+TEXT_MAX = 16000  # quotes of earlier messages make a message long
+
+
 def send_text(sid, text, pics=()):
     """Type text into the tmux pane of session sid and press Enter. Returns (status, code word for the screen)."""
     text = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
     text = "".join(c for c in text if c == "\n" or c.isprintable() or c in "\u200d\ufe0f").strip()  # no control keys
-    if not (text or pics) or len(text) > 4000 or len(pics) > PICS_MAX:
+    if not (text or pics) or len(text) > TEXT_MAX or len(pics) > PICS_MAX:
         return 400, "length"
     paths = [_picture_path(p) for p in pics]
     if None in paths:
@@ -1109,7 +1112,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, name, "text/plain") if name else self._send(415, "notpic", "text/plain")
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            if not 0 < n <= 40000:
+            if not 0 < n <= 100000:
                 return self._send(400, "length", "text/plain")
             req = json.loads(self.rfile.read(n))
             if path == "/api/push":  # {"sub": subscription, "lang", "test"} turns a device on, {"off": endpoint} turns it off
