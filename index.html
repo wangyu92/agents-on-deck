@@ -223,6 +223,8 @@ html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out inf
 #chatForm { display:none; gap:8px; align-items:flex-end; padding:8px 14px calc(env(safe-area-inset-bottom) + 8px); border-top:1px solid var(--line); }
 #chatForm.on { display:flex; }
 #chat.send #chatList { padding-bottom:10px; }
+#chat.kb #chatForm { padding-bottom:8px; }  /* the keyboard covers the home bar, so no room is kept for it */
+@media (max-width:519px) { #chat.kb .chead :is(.seg, .brk, #chatOpen, #chatClose) { display:none !important; } }
 #chatText { flex:1; min-width:0; box-sizing:border-box; font:inherit; font-size:16px; line-height:1.4; height:42px; max-height:40vh; padding:9px 11px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); resize:none; }
 #chatGo { font:inherit; font-size:15px; height:42px; padding:0 18px; border-radius:8px; border:1px solid var(--busy); background:var(--busy); color:#fff; }
 #chatGo:disabled { opacity:.5; }
@@ -1426,10 +1428,12 @@ chatText.addEventListener("keydown", e => {
 if (window.visualViewport) {
   const fit = () => {
     const v = window.visualViewport, c = document.getElementById("chat"), list = document.getElementById("chatList");
-    const kb = Math.max(0, window.innerHeight - v.height - v.offsetTop);
+    // The keyboard is up when the visible part is shorter than the page. iOS may also scroll the page under it (offsetTop)
+    const up = window.innerHeight - v.height > 60, kb = Math.max(0, window.innerHeight - v.height - v.offsetTop);
     const atBottom = nearBottom();
-    c.style.bottom = kb > 60 ? kb + "px" : "";
-    c.style.top = kb > 60 ? v.offsetTop + "px" : "";
+    c.classList.toggle("kb", up);
+    c.style.bottom = up ? kb + "px" : "";
+    c.style.top = up ? "calc(" + v.offsetTop + "px + env(safe-area-inset-top))" : "";
     if (atBottom) list.scrollTop = list.scrollHeight;
     const rep = document.activeElement && document.activeElement.closest(".rep");
     if (rep) rep.scrollIntoView({block: "nearest"});
