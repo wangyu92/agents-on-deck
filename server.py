@@ -6,7 +6,7 @@ It merges three data sources.
 2. ~/.cache/cc-board/*.json   : copies of the statusline JSON (context %, cost, plan limits, model, effort)
 3. ~/.claude/projects/*/<id>.jsonl : end of the transcript (summary, last prompt, running tool, last reply)
 """
-import glob, hmac, json, os, re, secrets, shutil, subprocess, sys, threading, time
+import base64, glob, hmac, io, json, os, re, secrets, shutil, subprocess, sys, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # find sibling modules even under python -I
@@ -469,10 +469,82 @@ def _tmux_socket(pid):
     sock = env.get(b"TMUX", b"").decode("utf-8", "replace").split(",")[0]
     if not sock.startswith("/"):
         return None
-    for path in ("/proc/%d/root%s" % (pid, sock), sock):
-        if os.path.exists(path):
-            return path
-    return None
+    return _host_path(pid, sock)
+
+
+def _host_path(pid, path):
+    """Where this process can open a path as process pid sees it, or None. Links are followed by hand: an absolute link
+    under /proc/<pid>/root would otherwise lead back into the container."""
+    root, done, todo = "/proc/%d/root" % pid, "", [x for x in path.split("/") if x]
+    try:
+        for _ in range(200):
+            if not todo:
+                break
+            x = todo.pop(0)
+            if x == ".":
+                continue
+            if x == "..":
+                done = done.rpartition("/")[0]
+                continue
+            if os.path.islink(root + done + "/" + x):
+                link = os.readlink(root + done + "/" + x)
+                done, todo = "" if link.startswith("/") else done, [y for y in link.split("/") if y] + todo
+            else:
+                done += "/" + x
+        if not todo and os.path.exists(root + done):
+            return root + done
+    except OSError:
+        pass
+    return path if os.path.exists(path) else None
+
+
+# Pictures, sound, video and files in the chat view. <img>, <video> and links cannot send the access key, so each address
+# carries its own signature. It covers one item of one session and works for one to two days.
+INLINE = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "avif": "image/avif",
+          "svg": "image/svg+xml", "mp3": "audio/mpeg", "m4a": "audio/mp4", "aac": "audio/aac", "wav": "audio/wav", "ogg": "audio/ogg",
+          "opus": "audio/ogg", "flac": "audio/flac", "mp4": "video/mp4", "m4v": "video/mp4", "mov": "video/quicktime", "webm": "video/webm",
+          "pdf": "application/pdf", "html": "text/html; charset=utf-8", "htm": "text/html; charset=utf-8",
+          **{x: "text/plain; charset=utf-8" for x in ("txt", "md", "csv", "tsv", "json", "log", "py", "js", "css", "sh", "yml", "yaml", "tex", "c", "h")}}
+
+
+def _media_type(name):
+    return INLINE.get(name.rpartition(".")[2].lower(), "application/octet-stream")
+
+
+def _media_sig(sid, ref, day):
+    return hmac.new(KEY.encode(), ("media %s %s %d" % (sid, ref, day)).encode(), "sha256").hexdigest()[:40]
+
+
+def _media_url(sid, ref):
+    return "/api/media?id=%s&ref=%s&t=%s" % (sid, ref, _media_sig(sid, ref, time.time() // 86400))
+
+
+def _pid_of(sid):
+    return next((x["pid"] for x in map(_load, glob.glob(os.path.join(SESS_DIR, "*.json")))
+                 if x and x.get("sessionId") == sid and isinstance(x.get("pid"), int) and alive(x["pid"])), None)
+
+
+def _with_media(sid, jp, messages):
+    """Chat items with an address for each picture and file. A file that is gone has no address."""
+    out, pid = [], None
+    for m in messages:
+        if m.get("imgs"):
+            m = dict(m, imgs=[_media_url(sid, r) for r in m["imgs"]])
+        elif m["role"] == "file":
+            pid, files = pid or _pid_of(sid), []
+            for f in m["files"]:
+                g = {"name": f["name"], "kind": _media_type(f["name"]).split("/")[0]}
+                try:
+                    got = transcript.media(jp, f["ref"])
+                    real = _host_path(pid, got[1]) if got and pid else None
+                    if real and os.path.isfile(real):
+                        g.update(url=_media_url(sid, f["ref"]), size=os.path.getsize(real))
+                except (OSError, ValueError):
+                    pass
+                files.append(g)
+            m = dict(m, files=files)
+        out.append(m)
+    return out
 
 
 _SEND_LOCK = threading.Lock()
@@ -1147,8 +1219,70 @@ class H(BaseHTTPRequestHandler):
         code, msg = send_text(sid, text, pics)
         self._send(code, msg, "text/plain")
 
+    def _media(self):
+        from urllib.parse import parse_qs, quote
+        q = {k: v[0] for k, v in parse_qs(self.path.partition("?")[2]).items()}
+        sid, ref, sig, day = q.get("id", ""), q.get("ref", ""), q.get("t", ""), time.time() // 86400
+        if not any(hmac.compare_digest(sig.encode(), _media_sig(sid, ref, d).encode()) for d in (day, day - 1)):
+            return self._send(403, "expired", "text/plain")
+        fh = None
+        try:
+            jp, pid = _find_jsonl(sid), _pid_of(sid)
+            got = transcript.media(jp, ref) if jp and pid else None
+            if got and got[0] == "data":
+                name, ctype, fh = "picture", got[1], io.BytesIO(base64.b64decode(got[2]))
+                if ctype not in ("image/png", "image/jpeg", "image/gif", "image/webp"):
+                    ctype = "application/octet-stream"
+                size = len(fh.getbuffer())
+            elif got:
+                real = _host_path(pid, got[1])
+                if real and os.path.isfile(real):
+                    name, ctype, fh = os.path.basename(got[1]), _media_type(got[1]), open(real, "rb")
+                    size = os.fstat(fh.fileno()).st_size
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print("media:", repr(e)[:200], flush=True)
+        if not fh:
+            return self._send(404, "not found", "text/plain")
+        with fh:
+            a, b, part = 0, size - 1, re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+            if part and (part[1] or part[2]):  # Safari plays sound and video only from a server that answers these
+                if part[1]:
+                    a, b = int(part[1]), min(b, int(part[2])) if part[2] else b
+                else:
+                    a = max(0, size - int(part[2]))
+                if a > b:
+                    self.send_response(416)
+                    self.send_header("Content-Range", "bytes */%d" % size)
+                    self.send_header("Content-Length", "0")
+                    return self.end_headers()
+                self.send_response(206)
+                self.send_header("Content-Range", "bytes %d-%d/%d" % (a, b, size))
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(b - a + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "private, max-age=600")
+            self.send_header("Content-Disposition", "%s; filename*=UTF-8''%s" % ("attachment" if ctype == "application/octet-stream" else "inline", quote(name)))
+            if ctype.startswith(("text/", "image/svg")):  # a page Claude made must not run as part of the board, where the key is stored
+                self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-popups")
+            self.end_headers()
+            fh.seek(a)
+            left = b - a + 1
+            try:
+                while left > 0:
+                    chunk = fh.read(min(262144, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            except OSError:  # the player closed the connection: normal when seeking
+                pass
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/media":  # signed address instead of the key
+            return self._media()
         if path.startswith("/api/"):
             bad = self._auth()
             if bad:
@@ -1168,6 +1302,8 @@ class H(BaseHTTPRequestHandler):
             sig = "%d-%s-%s-%s-%d" % (len(ms), ms[0]["k"] if ms else "", ms[-1]["k"] if ms else "", ms[-1].get("n", "") if ms else "", d["more"])
             if q.get("sig", [""])[0] == sig:  # nothing new: do not send the whole chat again every few seconds
                 d = {"same": True}
+            else:
+                d["messages"] = _with_media(sid, jp, ms)
             self._send(200, json.dumps({**d, "sig": sig, "canSend": self._can_send(), "screen": dialog_screen(sid) if self._can_send() else None}, ensure_ascii=False), "application/json; charset=utf-8")
         elif path.startswith("/api/pic/"):  # a picture sent from the board
             pic = _picture_path(path[len("/api/pic/"):])

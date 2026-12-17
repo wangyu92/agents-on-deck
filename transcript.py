@@ -217,25 +217,59 @@ def _chat_items(raw, off):
             return out
         blocks = [{"type": "text", "text": c}] if isinstance(c, str) else [b for b in c or [] if isinstance(b, dict)]
         texts = [b.get("text") or "" for b in blocks if b.get("type") == "text"]
-        images = sum(b.get("type") == "image" for b in blocks)
+        imgs = ["%d.%d.0" % (off, i) for i, b in enumerate(blocks) if b.get("type") == "image"]
         text = "\n".join(x for x in texts if x and not _is_command(x)).strip()
         if text.startswith("<task-notification"):  # a background task reporting back, not the user
             m = _NOTE_SUM.search(text)
             add("note", _short(m.group(1), 200) if m else "", kind="task")
         elif text.startswith("[Request interrupted"):
             add("note", "", kind="stop")
-        elif text or images:
+        elif text or imgs:
             pics = _PIC.findall(text)
             if pics:
                 text = _PIC.sub("", text).strip()
-            add("user", text[:20000], **({"images": images} if images else {}), **({"pics": pics} if pics else {}))
+            add("user", text[:20000], **({"imgs": imgs} if imgs else {}), **({"pics": pics} if pics else {}))
     elif t == "assistant":
-        for b in c if isinstance(c, list) else []:
-            if isinstance(b, dict) and b.get("type") == "text" and b.get("text", "").strip():
+        for i, b in enumerate(c if isinstance(c, list) else []):
+            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "SendUserFile" and _sent_files(b):
+                add("file", str(b["input"].get("caption") or "")[:2000],
+                    files=[{"name": os.path.basename(p), "ref": "%d.%d.%d" % (off, i, j)} for j, p in enumerate(_sent_files(b))])
+            elif isinstance(b, dict) and b.get("type") == "text" and b.get("text", "").strip():
                 add("assistant", b["text"][:12000])
             elif isinstance(b, dict) and b.get("type") == "tool_use":
                 add("tool", _tool_label(b))
     return out
+
+
+def _sent_files(block):
+    """Paths in a SendUserFile call (Claude handing files to the user)."""
+    inp = block.get("input")
+    files = inp.get("files") if isinstance(inp, dict) else None
+    return [p for p in files if isinstance(p, str) and p] if isinstance(files, list) else []
+
+
+def media(path, ref):
+    """What a "ref" of a chat item points to: ("data", media type, base64 text) for a picture stored in the transcript,
+    ("file", path) for a file Claude sent, or None. Only these two can be reached, so no other file is ever served."""
+    off, i, j = map(int, ref.split("."))
+    with open(path, "rb") as fh:
+        if off:
+            fh.seek(off - 1)
+            if fh.read(1) != b"\n":
+                return None
+        d = json.loads(fh.readline())
+    a = d.get("attachment")
+    c = a.get("prompt") if d.get("type") == "attachment" and isinstance(a, dict) else (d.get("message") or {}).get("content")
+    b = c[i] if isinstance(c, list) and i < len(c) else None
+    if not isinstance(b, dict):
+        return None
+    if b.get("type") == "image" and d.get("type") != "assistant":
+        src = b.get("source") or {}
+        return ("data", src.get("media_type"), src["data"]) if src.get("type") == "base64" else None
+    if b.get("type") == "tool_use" and b.get("name") == "SendUserFile" and d.get("type") == "assistant":
+        files = _sent_files(b)
+        return ("file", os.path.join(d.get("cwd") or "/", files[j])) if j < len(files) else None
+    return None
 
 
 def _is_text(m):
