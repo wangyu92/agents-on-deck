@@ -459,6 +459,83 @@ def _agy_usage():
         print("agy usage:", repr(e)[:200], flush=True)
 
 
+_MODELS_AT, _MODELS = [0.0, 0.0], [None]
+_EFF_RE = re.compile(r"^(.*)-(none|low|medium|high|xhigh|max)$")
+
+
+def _agy_models_refresh():
+    """`agy models` on the host every 6 hours, for the model menu of agy chats (jobs also save the list they see)."""
+    if not os.path.isdir(agy.CONV) or time.time() - _MODELS_AT[1] < 6 * 3600:
+        return
+    _MODELS_AT[1] = time.time()
+    tmux, _ = _side_runner(None)
+    if not tmux:
+        return
+    d = shlex.quote(agy.SCRATCH)
+    cmd = ('mkdir -p %s && A=$(command -v agy || echo "$HOME/bin/agy") && TMPDIR=%s timeout 60 "$A" models '
+           '> %s/models.tmp 2>/dev/null && mv %s/models.tmp %s/models.txt' % (d, d, d, d, d))
+    try:
+        tmux("run-shell", "-b", "-c", HOME, cmd)
+    except (subprocess.SubprocessError, OSError) as e:
+        print("agy models:", repr(e)[:200], flush=True)
+
+
+def _agy_models():
+    """[{"id", "name", "efforts": {effort: model id}}] from what agy listed last. agy's model ids carry the effort."""
+    flat = []
+    try:
+        with open(os.path.join(agy.SCRATCH, "models.json"), encoding="utf-8") as fh:
+            flat = [(m["modelId"], m["name"]) for m in json.load(fh) if m.get("modelId") and m.get("name")]
+    except (OSError, ValueError, KeyError, TypeError):
+        try:
+            with open(os.path.join(agy.SCRATCH, "models.txt"), encoding="utf-8") as fh:
+                flat = [tuple(ln.rstrip("\n").split("\t", 1)) for ln in fh if "\t" in ln]
+        except OSError:
+            pass
+    out = {}
+    for mid, name in flat:
+        m = _EFF_RE.match(mid)
+        base, eff = (m.group(1), m.group(2)) if m else (mid, "")
+        e = out.setdefault(base, {"id": base, "name": re.sub(r"\s*\([^)]*\)$", "", name) if m else name, "efforts": {}, "names": {}})
+        e["efforts"][eff] = mid
+        e["names"][name] = eff
+    return list(out.values())
+
+
+def agent_models():
+    """Model menus for Codex and agy chats: {"codex": [...], "agy": [...]}, refreshed every 30 minutes."""
+    if _MODELS[0] is not None and time.time() - _MODELS_AT[0] < 1800:
+        return _MODELS[0]
+    _MODELS_AT[0] = time.time()
+    res = {}
+    try:
+        res["codex"] = [{"id": m["id"], "name": m.get("displayName") or m["id"], "default": bool(m.get("isDefault")),
+                         "defaultEffort": m.get("defaultReasoningEffort"),
+                         "efforts": {e["reasoningEffort"]: m["id"] for e in m.get("supportedReasoningEfforts") or []}}
+                        for m in codexctl.models() if not m.get("hidden")]
+    except (codexctl.CodexError, OSError) as e:
+        print("codex models:", repr(e)[:200], flush=True)
+        _MODELS_AT[0] = time.time() - 1500  # try again in 5 minutes
+    res["agy"] = _agy_models()
+    if not res["agy"]:
+        _MODELS_AT[0] = min(_MODELS_AT[0], time.time() - 1740)  # the list is on its way: look again in a minute
+    _MODELS[0] = res
+    return res
+
+
+def _pick(agent, model, effort):
+    """A model and effort the page asked for, checked against the menu: (model, effort) for Codex, (model id, None)
+    for agy. ("", None) when nothing valid was asked."""
+    model, effort = str(model or "")[:80], str(effort or "")[:20]
+    for m in (agent_models().get(agent) or []):
+        if m["id"] != model:
+            continue
+        if agent == "agy":
+            return m["efforts"].get(effort) or m["efforts"].get("high") or next(iter(m["efforts"].values())), None
+        return model, effort if effort in m["efforts"] else None
+    return "", None
+
+
 def _live_status():
     """{session id: registry status} for sessions whose process is alive."""
     st = {}
@@ -971,7 +1048,7 @@ def _clean_text(text):
     return "".join(c for c in text if c in "\n\t" or c.isprintable() or c in "\u200d\ufe0f").strip()
 
 
-def other_send(sid, text, pics):
+def other_send(sid, text, pics, model=None, effort=None):
     """A message to a Codex or agy chat, or a new chat for sid "new:codex" / "new:agy".
     Returns (status, body); a new chat answers {"id": new id}."""
     text = _clean_text(text)
@@ -980,15 +1057,20 @@ def other_send(sid, text, pics):
     if not 0 < len(text) <= OTHER_MAX:
         return 400, "length"
     try:
+        agent = sid[4:] if sid.startswith("new:") else {codex: "codex", agy: "agy"}.get(_other(sid)[0])
+        m, e = _pick(agent, model, effort) if agent else ("", None)
         if sid == "new:codex":
-            return 200, json.dumps({"id": codexctl.start(text, NEW_CWD)})
+            return 200, json.dumps({"id": codexctl.start(text, NEW_CWD, model=m, effort=e)})
         if sid == "new:agy":
-            return 200, json.dumps({"id": agyctl.start(_host_runner, text, NEW_CWD)})
+            return 200, json.dumps({"id": agyctl.start(_host_runner, text, NEW_CWD, model=m)})
         mod, _ = _other(sid)
         if mod is codex:
-            codexctl.send(sid, text)
+            codexctl.send(sid, text, model=m, effort=e)
         elif mod is agy:
-            agyctl.send(_host_runner, sid, text, agy.cwd_of(sid) or NEW_CWD)
+            if not m:  # agy resumes a conversation with its default model: keep the one it last used
+                name = (agy._cached(sid) or {}).get("model")
+                m = next((mm["efforts"][e] for mm in agent_models().get("agy") or [] for n, e in mm["names"].items() if n == name), "")
+            agyctl.send(_host_runner, sid, text, agy.cwd_of(sid) or NEW_CWD, model=m)
         else:
             return 404, "gone"
     except (codexctl.CodexError, agyctl.AgyError) as e:
@@ -1534,6 +1616,7 @@ def snapshot():
             del s[k]
         out.append(s)
     _agy_usage()
+    _agy_models_refresh()
     for t in _codex():  # Codex and agy threads: read from their own files, shown but not driven from here
         s = dict(t["info"], id=t["id"], agent=t["agent"], pid=None, tmux=None, bridge=None, waitingFor=None)
         if SUM and _wants_summary(s):
@@ -1545,7 +1628,7 @@ def snapshot():
         ui_ver = int(os.path.getmtime(os.path.join(HERE, "index.html")))
     except OSError:
         ui_ver = None
-    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _other_limits(), "newChat": [a for a, ok in (("codex", codexctl.available()), ("agy", os.path.isdir(agy.CONV))) if ok], "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
+    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _other_limits(), "agentModels": agent_models(), "newChat": [a for a, ok in (("codex", codexctl.available()), ("agy", os.path.isdir(agy.CONV))) if ok], "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
 
 
 _SNAP_LOCK = threading.Lock()
@@ -1695,7 +1778,7 @@ class H(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError, OSError):
             return self._send(400, "bad json", "text/plain")
         if sid.startswith("new:") or _other(sid)[0]:
-            code, msg = other_send(sid, text, pics)
+            code, msg = other_send(sid, text, pics, req.get("model"), req.get("effort"))
             return self._send(code, msg, "text/plain; charset=utf-8")
         code, msg = send_text(sid, text, pics)
         self._send(code, msg, "text/plain")

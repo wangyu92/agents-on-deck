@@ -32,7 +32,7 @@ def get(name):
 
 
 put("pid", str(os.getpid()))
-prompt, conv = get("prompt") or "", (get("conv") or "").strip()
+prompt, conv, model = get("prompt") or "", (get("conv") or "").strip(), (get("model") or "").strip()
 cwd = (get("cwd") or "").strip()
 if not os.path.isdir(cwd):  # a workspace that was deleted since: work in the home folder rather than fail
     cwd = os.path.expanduser("~")
@@ -123,10 +123,22 @@ try:
         raise RuntimeError("stopped")
     call("initialize", {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}}, OPEN_WAIT)
     if conv:
-        call("session/resume", {"sessionId": conv, "cwd": cwd, "mcpServers": []}, OPEN_WAIT)
+        opened = call("session/resume", {"sessionId": conv, "cwd": cwd, "mcpServers": []}, OPEN_WAIT)
     else:
-        sid[0] = call("session/new", {"cwd": cwd, "mcpServers": []}, OPEN_WAIT)["sessionId"]
+        opened = call("session/new", {"cwd": cwd, "mcpServers": []}, OPEN_WAIT)
+        sid[0] = opened["sessionId"]
     put("id", sid[0])
+    try:  # the models agy offers, for the board's model menu
+        avail = (opened.get("models") or {}).get("availableModels")
+        if avail:
+            tmp = os.path.join(os.path.dirname(os.path.dirname(job)), "models.json.tmp")
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(avail, fh)
+            os.replace(tmp, tmp[:-4])
+    except (OSError, TypeError, AttributeError):
+        pass
+    if model:  # the conversation keeps it for later turns
+        call("session/set_model", {"sessionId": sid[0], "modelId": model}, OPEN_WAIT)
     if terms[0]:
         raise RuntimeError("stopped")
     r = call("session/prompt", {"sessionId": sid[0], "prompt": [{"type": "text", "text": prompt}]})

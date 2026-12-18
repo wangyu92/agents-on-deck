@@ -115,7 +115,7 @@ def _open_elsewhere(cid):
     return False
 
 
-def _run(runner, cwd, text, conv=None):
+def _run(runner, cwd, text, conv=None, model=None):
     with _lock:
         js = jobs()
         if sum(j["running"] for j in js) >= MAX_JOBS:
@@ -126,7 +126,7 @@ def _run(runner, cwd, text, conv=None):
             raise AgyError("agyopen")
         d = os.path.join(JOBS, time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8])
         os.makedirs(d)
-        for name, value in (("prompt", text), ("cwd", cwd), ("conv", conv or ""), ("started", str(time.time()))):
+        for name, value in (("prompt", text), ("cwd", cwd), ("conv", conv or ""), ("model", model or ""), ("started", str(time.time()))):
             fd = os.open(os.path.join(d, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(value)
@@ -141,9 +141,9 @@ def _run(runner, cwd, text, conv=None):
     return d
 
 
-def start(runner, text, cwd, wait=40):
+def start(runner, text, cwd, wait=40, model=None):
     """A new conversation. Returns its id once agy has made it (about 3 s)."""
-    d = _run(runner, cwd, text)
+    d = _run(runner, cwd, text, model=model)
     end = time.time() + wait
     while time.time() < end:
         cid = _read(os.path.join(d, "id"))
@@ -162,10 +162,10 @@ def start(runner, text, cwd, wait=40):
     raise AgyError("agyslow")
 
 
-def send(runner, cid, text, cwd):
+def send(runner, cid, text, cwd, model=None):
     if not CONV_RE.match(cid):
         raise AgyError("gone")
-    _run(runner, cwd, text, cid)
+    _run(runner, cwd, text, cid, model)
 
 
 def stop(cid):

@@ -183,17 +183,31 @@ def _held_elsewhere(tid):
     return False
 
 
-def start(text, cwd, name=None):
-    """A new thread with one message. Returns the thread id. Model, effort and sandbox are the user's defaults."""
+def _turn(tid, text, model, effort):
+    p = {"threadId": tid, "input": [{"type": "text", "text": text, "text_elements": []}]}
+    if model:  # from this turn on, the thread keeps them
+        p["model"] = model
+    if effort:
+        p["effort"] = effort
+    return p
+
+
+def models():
+    """The models the daemon offers, as model/list gives them."""
+    return _with(lambda c: c.call("model/list", {}).get("data") or [])
+
+
+def start(text, cwd, name=None, model=None, effort=None):
+    """A new thread with one message. Returns the thread id. Model and effort are the user's defaults unless given."""
     def go(c):
-        t = c.call("thread/start", {"cwd": cwd, "approvalPolicy": "never"})["thread"]
+        t = c.call("thread/start", dict({"cwd": cwd, "approvalPolicy": "never"}, **({"model": model} if model else {})))["thread"]
         if name:
             try:
                 c.call("thread/name/set", {"threadId": t["id"], "name": name})
             except CodexError:
                 pass
         try:
-            c.call("turn/start", {"threadId": t["id"], "input": [{"type": "text", "text": text, "text_elements": []}]})
+            c.call("turn/start", _turn(t["id"], text, model, effort))
         except (CodexError, OSError):
             try:  # no message went in: do not leave an empty thread behind
                 c.call("thread/delete", {"threadId": t["id"]})
@@ -204,14 +218,14 @@ def start(text, cwd, name=None):
     return _with(go)
 
 
-def send(tid, text):
+def send(tid, text, model=None, effort=None):
     """Send a message to a thread. While a turn runs, Codex adds it to that turn."""
     if _held_elsewhere(tid):
         raise CodexError("codexopen")
 
     def go(c):
         c.call("thread/resume", {"threadId": tid, "excludeTurns": True, "approvalPolicy": "never"})
-        c.call("turn/start", {"threadId": tid, "input": [{"type": "text", "text": text, "text_elements": []}]})
+        c.call("turn/start", _turn(tid, text, model, effort))
     return _with(go)
 
 

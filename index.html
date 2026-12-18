@@ -165,6 +165,7 @@ a.card, a.chip { cursor:pointer; -webkit-user-select:none; user-select:none; }
 #chat #chatOpts button { flex:1 1 auto; min-width:0; height:40px; padding:0 6px; font-size:14px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); }
 #chat #chatOpts button.cur { border-color:var(--busy); color:var(--busy); font-weight:700; }
 #chat #chatOpts button.wait { animation:ccbpulse 1s ease-in-out infinite; }
+#chatOpts > .grp { display:contents; } #chatOpts > .grp[hidden] { display:none; } #chatOpts .grp > div { display:flex; flex-wrap:wrap; gap:6px; align-items:center; } #chatOpts .grp > div > span { flex:0 0 48px; font-size:13px; color:var(--sub); }
 #chatOpts p { margin:0; font-size:12px; line-height:1.45; color:var(--sub); }
 #chatStat.on { display:flex; }
 #chatStat span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -236,7 +237,7 @@ html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out inf
 #chat.side :is(#chatPic, #addMenu, #chatShots, #chatReps, #chatCmds, #chatBar, #chatDlg, #chatQuote) { display:none !important; }
 #chat.side #chatForm { border-top:1px solid var(--line); padding-top:8px; }
 /* Codex and agy chats: text only, no pictures, slash commands, model menu, terminal dialogs or renaming */
-#chat.other :is(#chatPic, #addMenu, #chatShots, #chatCmds, #chatSet, #chatOpts, #chatDlg, #chatRen) { display:none !important; }
+#chat.other :is(#chatPic, #addMenu, #chatShots, #chatCmds, #chatDlg, #chatRen) { display:none !important; }
 #newChat { margin:0 0 14px; }
 #newChat button { font:inherit; font-size:14px; padding:9px 16px; border-radius:10px; border:1px solid var(--line); background:var(--card, transparent); color:var(--text); cursor:pointer; }
 .sidebar { display:flex; justify-content:center; gap:8px; margin:6px 0 10px; }
@@ -470,7 +471,7 @@ const I18N = {
     secAsk: "Needs you", secDone: "Just finished", secBusy: "Working", secRest: "Idle, last {h}h", secOld: "Idle, older",
     keyReq: "Access key required", blocked: "Too many wrong keys, blocked for 15 minutes",
     warn: (k, b) => "Public access, 24h: wrong key " + k + ", blocked " + b + ".  ", updated: "Updated ", lost: "Server unreachable, retrying",
-    wakeOn: "Keep awake on", wakeOff: "Keep awake off", wakeFail: "Keep awake failed", wakeTap: "Tap to keep awake", chat: "Chat", close: "Close", openClaude: "Open in Claude", chatEmpty: "No messages yet", chatFail: "Could not load the chat", loading: "Loading…", loadOlder: "Loading earlier messages…", toBottom: "Latest ↓", openOrig: "Open original", fileGone: "deleted", reply: "Reply", replyHint: "Reply to this part", repCount: n => n + (n === 1 ? " reply" : " replies") + " in the messages ↑", replyEmpty: "Write a reply or a message first.", delReply: "Remove this reply", quoteLong: "Too much text to quote. Select a shorter part.", newMsg: "New messages ↓", noteCompact: "Conversation was compacted", noteStop: "Stopped by you", noteTask: "Background task", images: n => n + (n > 1 ? " images" : " image"), answerIn: "Answer it in Claude", send: "Send", sendHint: "Message this session", sendPend: "sent, waiting for Claude", sendPendOther: "sent, waiting to be picked up", starting: "Starting the chat…", sendFail: "Not sent: ", dlgOk: "Select", dlgHere: "This session only", dlgClose: "Close", cmds: [["/clear", "start over"], ["/compact", "shorten the context"], ["/context", "what fills the context"], ["/usage", "plan usage"], ["/model", "choose a model"], ["/effort", "thinking effort"]], addPic: "Add pictures or files", delPic: "Remove", addCam: "Camera", addPhoto: "Photos", addFile: "Files", fileBig: "Files can be up to 50 MB: ", uploading: "Uploading…", openPic: "Open picture", picGone: "Picture deleted", picBad: "Could not read this file: ", picMax: n => "Up to " + n + " pictures and files at a time", stop: "Stop", stopSure: "Tap again to stop", stopFail: "Not stopped: ", cancel: "Cancel", cancelFail: "Not canceled: ", optModel: "Model", optNote: "Applies to this session only. After a model change the next reply re-reads the whole conversation, so it is slower and uses more of your limit.", optFail: "Not changed: ", pushOn: "Alerts on", pushOff: "Alerts off", pushIos: "On iPhone and iPad: open this page in Safari, choose Share > Add to Home Screen, then turn alerts on in that app.", pushNo: "This browser cannot show alerts here. It needs an https address and a browser with push support.", pushDenied: "Alerts are blocked for this site. Allow them in the device or browser settings.", pushFail: "Could not turn alerts on: ", rename: "Rename", renSave: "Save", renCancel: "Cancel", renFail: "Not renamed: ", sendErr: {nopics: "pictures and files are not sent to Codex or agy yet", nodaemon: "the Codex app-server daemon is not running", agyopen: "this conversation is open in agy elsewhere (TUI or web); sending now would overwrite its steps", agyrunning: "a message to this conversation is still being worked on", agybusy: "too many agy chats are working; try again when one ends", agyslow: "agy did not start the conversation in time, so it was cancelled", agyfail: "agy could not start", codexopen: "another Codex process is writing this conversation; send from there", codexproto: "the Codex daemon answered in an unknown way (Codex update?)", nostop: "nothing the board started is running here; stop it where it runs", notmux: "no tmux server is running on the host", sidebusy: "the previous side question is still being answered", sideempty: "this session has no conversation yet", taken: "Claude has already read it", mixed: "another waiting message has a picture that could not be sent again", pushfail: "the push service did not accept the test", badsub: "unknown push service", badname: "use 1 to 60 characters", norename: "the terminal did not take the new name", idle: "the session is not working", nodlg: "the terminal did not show the expected dialog", nochoice: "that choice is not offered here", draft: "there is unsent text in that terminal", nodialog: "the dialog is already closed", big: "the file is too large", notpic: "not a picture", nopic: "a picture or file is no longer on the server", upload: "could not save the file", "key required": "access key required", blocked: "too many wrong keys", waiting: "the session is waiting for an answer to a prompt. Answer it in Claude.", notmux: "this session does not run in tmux", gone: "the session has ended", fast: "too fast, try again", length: "the message is empty or longer than 100000 characters", off: "sending is off", tmux: "could not type into the terminal"}, modeFlow: "Flow", modeRaw: "Messages", modeSide: "Side", newChat: "New chat", newName: a => "New " + a + " chat", newHint: (a, dir) => "Type the first message to start a new " + a + " chat. It works in " + dir + " with " + a + "'s own default model.", sideHint: "Ask about this conversation without interrupting it. Claude answers in a copy of the conversation: it can read files but not change them, and nothing reaches the session.", sideAsk: "Ask a side question", sideWait: "Answering…", sideNew: "Start over", sideToMain: "Use in the message box", sideStop: "Stop", sideErr: {timeout: "No answer within 5 minutes.", stopped: "Stopped.", noanswer: "No answer came back."}, sideMain: (q, a) => "From a side chat.\n\nQuestion: " + q + "\n\nAnswer: " + a, lblAsk: "Ask", lblNote: "Notice", lblRes: "Result", lblQ: "Q", flowWorking: "Working…", summarizing: "summarizing…", tools: n => n + " tool calls", soundOn: "Sound on", soundOff: "Sound off",
+    wakeOn: "Keep awake on", wakeOff: "Keep awake off", wakeFail: "Keep awake failed", wakeTap: "Tap to keep awake", chat: "Chat", close: "Close", openClaude: "Open in Claude", chatEmpty: "No messages yet", chatFail: "Could not load the chat", loading: "Loading…", loadOlder: "Loading earlier messages…", toBottom: "Latest ↓", openOrig: "Open original", fileGone: "deleted", reply: "Reply", replyHint: "Reply to this part", repCount: n => n + (n === 1 ? " reply" : " replies") + " in the messages ↑", replyEmpty: "Write a reply or a message first.", delReply: "Remove this reply", quoteLong: "Too much text to quote. Select a shorter part.", newMsg: "New messages ↓", noteCompact: "Conversation was compacted", noteStop: "Stopped by you", noteTask: "Background task", images: n => n + (n > 1 ? " images" : " image"), answerIn: "Answer it in Claude", send: "Send", sendHint: "Message this session", sendPend: "sent, waiting for Claude", sendPendOther: "sent, waiting to be picked up", starting: "Starting the chat…", sendFail: "Not sent: ", dlgOk: "Select", dlgHere: "This session only", dlgClose: "Close", cmds: [["/clear", "start over"], ["/compact", "shorten the context"], ["/context", "what fills the context"], ["/usage", "plan usage"], ["/model", "choose a model"], ["/effort", "thinking effort"]], addPic: "Add pictures or files", delPic: "Remove", addCam: "Camera", addPhoto: "Photos", addFile: "Files", fileBig: "Files can be up to 50 MB: ", uploading: "Uploading…", openPic: "Open picture", picGone: "Picture deleted", picBad: "Could not read this file: ", picMax: n => "Up to " + n + " pictures and files at a time", stop: "Stop", stopSure: "Tap again to stop", stopFail: "Not stopped: ", cancel: "Cancel", cancelFail: "Not canceled: ", optModel: "Model", optNoteOther: "Applies from your next message in this chat; the chat keeps it. New chats start with the last choice.", optDefault: "Default", optNote: "Applies to this session only. After a model change the next reply re-reads the whole conversation, so it is slower and uses more of your limit.", optFail: "Not changed: ", pushOn: "Alerts on", pushOff: "Alerts off", pushIos: "On iPhone and iPad: open this page in Safari, choose Share > Add to Home Screen, then turn alerts on in that app.", pushNo: "This browser cannot show alerts here. It needs an https address and a browser with push support.", pushDenied: "Alerts are blocked for this site. Allow them in the device or browser settings.", pushFail: "Could not turn alerts on: ", rename: "Rename", renSave: "Save", renCancel: "Cancel", renFail: "Not renamed: ", sendErr: {nopics: "pictures and files are not sent to Codex or agy yet", nodaemon: "the Codex app-server daemon is not running", agyopen: "this conversation is open in agy elsewhere (TUI or web); sending now would overwrite its steps", agyrunning: "a message to this conversation is still being worked on", agybusy: "too many agy chats are working; try again when one ends", agyslow: "agy did not start the conversation in time, so it was cancelled", agyfail: "agy could not start", codexopen: "another Codex process is writing this conversation; send from there", codexproto: "the Codex daemon answered in an unknown way (Codex update?)", nostop: "nothing the board started is running here; stop it where it runs", notmux: "no tmux server is running on the host", sidebusy: "the previous side question is still being answered", sideempty: "this session has no conversation yet", taken: "Claude has already read it", mixed: "another waiting message has a picture that could not be sent again", pushfail: "the push service did not accept the test", badsub: "unknown push service", badname: "use 1 to 60 characters", norename: "the terminal did not take the new name", idle: "the session is not working", nodlg: "the terminal did not show the expected dialog", nochoice: "that choice is not offered here", draft: "there is unsent text in that terminal", nodialog: "the dialog is already closed", big: "the file is too large", notpic: "not a picture", nopic: "a picture or file is no longer on the server", upload: "could not save the file", "key required": "access key required", blocked: "too many wrong keys", waiting: "the session is waiting for an answer to a prompt. Answer it in Claude.", notmux: "this session does not run in tmux", gone: "the session has ended", fast: "too fast, try again", length: "the message is empty or longer than 100000 characters", off: "sending is off", tmux: "could not type into the terminal"}, modeFlow: "Flow", modeRaw: "Messages", modeSide: "Side", newChat: "New chat", newName: a => "New " + a + " chat", newHint: (a, dir) => "Type the first message to start a new " + a + " chat. It works in " + dir + ". The model button above picks the model and effort.", sideHint: "Ask about this conversation without interrupting it. Claude answers in a copy of the conversation: it can read files but not change them, and nothing reaches the session.", sideAsk: "Ask a side question", sideWait: "Answering…", sideNew: "Start over", sideToMain: "Use in the message box", sideStop: "Stop", sideErr: {timeout: "No answer within 5 minutes.", stopped: "Stopped.", noanswer: "No answer came back."}, sideMain: (q, a) => "From a side chat.\n\nQuestion: " + q + "\n\nAnswer: " + a, lblAsk: "Ask", lblNote: "Notice", lblRes: "Result", lblQ: "Q", flowWorking: "Working…", summarizing: "summarizing…", tools: n => n + " tool calls", soundOn: "Sound on", soundOff: "Sound off",
   },
   ko: {
     title: "클로드 세션", tabTitle: "CC 세션", keyNeed: "이 주소는 접속 키가 필요합니다. 한 번 넣으면 이 기기에 저장됩니다.",
@@ -491,7 +492,7 @@ const I18N = {
     secAsk: "확인 필요", secDone: "방금 끝남", secBusy: "작업 중", secRest: "쉬는 중, {h}시간 안", secOld: "쉬는 중, {h}시간 넘음",
     keyReq: "접속 키 필요", blocked: "키를 여러 번 틀려 15분 동안 접속이 차단되었습니다",
     warn: (k, b) => "공개 주소 24시간: 틀린 키 " + k + "회, 차단 " + b + "회.  ", updated: "갱신 ", lost: "서버 연결 끊김, 다시 시도 중",
-    wakeOn: "화면 유지 켜짐", wakeOff: "화면 유지 꺼짐", wakeFail: "화면 유지 실패", wakeTap: "눌러서 화면 유지", chat: "대화", close: "닫기", openClaude: "Claude에서 열기", chatEmpty: "아직 메시지가 없습니다", chatFail: "대화를 불러오지 못했습니다", loading: "불러오는 중…", loadOlder: "이전 대화 불러오는 중…", openOrig: "원본 열기", fileGone: "지워진 파일", reply: "답글 달기", replyHint: "이 부분에 답글", repCount: n => "답글 " + n + "개 보기 ↑", replyEmpty: "답글이나 메시지를 쓴 뒤 보내세요.", delReply: "답글 빼기", quoteLong: "인용한 글이 너무 깁니다. 더 짧게 선택하세요.", toBottom: "맨 아래로 ↓", newMsg: "새 메시지 ↓", noteCompact: "대화가 길어져 앞부분이 요약됨", noteStop: "사용자가 중단함", noteTask: "백그라운드 작업", images: n => "이미지 " + n + "장", answerIn: "Claude에서 답하세요", send: "보내기", sendHint: "이 세션에 메시지 보내기", sendPend: "보냄, Claude가 받기를 기다리는 중", sendPendOther: "보냄, 받기를 기다리는 중", starting: "대화를 시작하는 중…", sendFail: "보내지 못함: ", dlgOk: "선택", dlgHere: "이 세션만", dlgClose: "닫기", cmds: [["/clear", "대화 비우기"], ["/compact", "대화 요약해 줄이기"], ["/context", "컨텍스트 사용량"], ["/usage", "요금제 사용량"], ["/model", "모델 고르기"], ["/effort", "생각 강도"]], addPic: "사진이나 파일 넣기", delPic: "빼기", addCam: "카메라", addPhoto: "사진", addFile: "파일", fileBig: "파일은 50MB까지 보낼 수 있습니다: ", uploading: "올리는 중…", openPic: "사진 크게 보기", picGone: "지워진 사진", picBad: "파일을 읽지 못했습니다: ", picMax: n => "사진과 파일은 한 번에 " + n + "개까지 보낼 수 있습니다", stop: "중단", stopSure: "한 번 더 누르면 중단", stopFail: "중단하지 못했습니다: ", cancel: "취소", cancelFail: "취소하지 못했습니다: ", optModel: "모델", optNote: "이 세션에만 적용됩니다. 모델을 바꾸면 다음 답에서 대화 전체를 다시 읽어 더 느리고 한도도 더 씁니다.", optFail: "바꾸지 못했습니다: ", pushOn: "알림 켜짐", pushOff: "알림 꺼짐", pushIos: "아이폰과 아이패드에서는 사파리의 공유 메뉴에서 '홈 화면에 추가'를 한 뒤, 홈 화면의 그 앱을 열어 알림을 켜세요.", pushNo: "이 브라우저에서는 알림을 켤 수 없습니다. https 주소와 푸시를 지원하는 브라우저가 필요합니다.", pushDenied: "이 사이트의 알림이 차단되어 있습니다. 기기나 브라우저 설정에서 허용해 주세요.", pushFail: "알림을 켜지 못했습니다: ", rename: "이름 바꾸기", renSave: "저장", renCancel: "취소", renFail: "이름을 바꾸지 못했습니다: ", sendErr: {nopics: "Codex와 agy에는 아직 사진과 파일을 보내지 못합니다", nodaemon: "Codex app-server 데몬이 떠 있지 않습니다", agyopen: "이 대화가 다른 곳(TUI나 웹)에 열려 있습니다. 지금 보내면 기록이 서로 덮어써집니다", agyrunning: "이 대화에 보낸 앞 메시지를 아직 처리하는 중입니다", agybusy: "agy 대화가 너무 많이 돌고 있습니다. 하나가 끝난 뒤 다시 보내 주세요", agyslow: "agy가 제시간에 대화를 시작하지 못해 취소했습니다", agyfail: "agy를 시작하지 못했습니다", codexopen: "다른 Codex 프로세스가 이 대화를 쓰고 있습니다. 그쪽에서 보내 주세요", codexproto: "Codex 데몬의 응답 형식을 알 수 없습니다(Codex 업데이트?)", nostop: "상태판이 시작한 작업이 없습니다. 실행 중인 곳에서 멈춰 주세요", notmux: "호스트에 tmux 서버가 없습니다", sidebusy: "앞 사이드 질문에 아직 답하는 중입니다", sideempty: "이 세션에는 아직 대화가 없습니다", taken: "Claude가 이미 읽었습니다", mixed: "함께 기다리는 메시지에 다시 보낼 수 없는 사진이 있습니다", pushfail: "푸시 서버가 시험 알림을 받지 않았습니다", badsub: "지원하지 않는 푸시 서버입니다", badname: "1자에서 60자까지 쓸 수 있습니다", norename: "터미널에서 이름이 바뀌지 않았습니다", idle: "지금은 작업 중이 아닙니다", nodlg: "터미널에 설정 창이 예상대로 뜨지 않았습니다", nochoice: "이 세션에서는 고를 수 없습니다", draft: "터미널에 치다 만 글이 있습니다", nodialog: "이미 닫힌 창입니다", big: "파일이 너무 큽니다", notpic: "사진 파일이 아닙니다", nopic: "서버에 사진이나 파일이 없습니다", upload: "파일을 저장하지 못했습니다", "key required": "접속 키가 필요합니다", blocked: "키를 여러 번 틀려 차단됨", waiting: "세션이 확인이나 선택을 기다리고 있습니다. Claude에서 먼저 답하세요.", notmux: "tmux 밖에서 띄운 세션입니다", gone: "끝난 세션입니다", fast: "너무 빨리 보냈습니다. 다시 눌러 주세요.", length: "글이 비었거나 10만 자를 넘습니다", off: "보내기가 꺼져 있습니다", tmux: "터미널에 입력하지 못했습니다"}, modeFlow: "흐름", modeRaw: "원문", modeSide: "사이드", newChat: "새 대화", newName: a => "새 " + a + " 대화", newHint: (a, dir) => "첫 메시지를 보내면 새 " + a + " 대화가 시작됩니다. " + dir + " 폴더에서 " + a + "의 기본 모델로 작업합니다.", sideHint: "작업을 멈추지 않고 이 대화에 대해 물어봅니다. Claude가 대화를 복사한 곳에서 답하므로 세션에는 아무것도 들어가지 않습니다. 파일은 읽을 수 있지만 고치지는 못합니다.", sideAsk: "사이드 질문", sideWait: "답하는 중…", sideNew: "새로 시작", sideToMain: "원문 입력칸에 넣기", sideStop: "중단", sideErr: {timeout: "5분 안에 답이 오지 않았습니다.", stopped: "중단했습니다.", noanswer: "답을 받지 못했습니다."}, sideMain: (q, a) => "사이드 채팅에서 나온 내용입니다.\n\n질문: " + q + "\n\n답: " + a, lblAsk: "요청", lblNote: "알림", lblRes: "결과", lblQ: "질문", flowWorking: "작업 중…", summarizing: "요약 중…", tools: n => "도구 " + n + "번", soundOn: "소리 켜짐", soundOff: "소리 꺼짐",
+    wakeOn: "화면 유지 켜짐", wakeOff: "화면 유지 꺼짐", wakeFail: "화면 유지 실패", wakeTap: "눌러서 화면 유지", chat: "대화", close: "닫기", openClaude: "Claude에서 열기", chatEmpty: "아직 메시지가 없습니다", chatFail: "대화를 불러오지 못했습니다", loading: "불러오는 중…", loadOlder: "이전 대화 불러오는 중…", openOrig: "원본 열기", fileGone: "지워진 파일", reply: "답글 달기", replyHint: "이 부분에 답글", repCount: n => "답글 " + n + "개 보기 ↑", replyEmpty: "답글이나 메시지를 쓴 뒤 보내세요.", delReply: "답글 빼기", quoteLong: "인용한 글이 너무 깁니다. 더 짧게 선택하세요.", toBottom: "맨 아래로 ↓", newMsg: "새 메시지 ↓", noteCompact: "대화가 길어져 앞부분이 요약됨", noteStop: "사용자가 중단함", noteTask: "백그라운드 작업", images: n => "이미지 " + n + "장", answerIn: "Claude에서 답하세요", send: "보내기", sendHint: "이 세션에 메시지 보내기", sendPend: "보냄, Claude가 받기를 기다리는 중", sendPendOther: "보냄, 받기를 기다리는 중", starting: "대화를 시작하는 중…", sendFail: "보내지 못함: ", dlgOk: "선택", dlgHere: "이 세션만", dlgClose: "닫기", cmds: [["/clear", "대화 비우기"], ["/compact", "대화 요약해 줄이기"], ["/context", "컨텍스트 사용량"], ["/usage", "요금제 사용량"], ["/model", "모델 고르기"], ["/effort", "생각 강도"]], addPic: "사진이나 파일 넣기", delPic: "빼기", addCam: "카메라", addPhoto: "사진", addFile: "파일", fileBig: "파일은 50MB까지 보낼 수 있습니다: ", uploading: "올리는 중…", openPic: "사진 크게 보기", picGone: "지워진 사진", picBad: "파일을 읽지 못했습니다: ", picMax: n => "사진과 파일은 한 번에 " + n + "개까지 보낼 수 있습니다", stop: "중단", stopSure: "한 번 더 누르면 중단", stopFail: "중단하지 못했습니다: ", cancel: "취소", cancelFail: "취소하지 못했습니다: ", optModel: "모델", optNoteOther: "이 대화에서 다음 메시지부터 적용되고 대화가 그대로 기억합니다. 새 대화는 마지막으로 고른 값으로 시작합니다.", optDefault: "기본값", optNote: "이 세션에만 적용됩니다. 모델을 바꾸면 다음 답에서 대화 전체를 다시 읽어 더 느리고 한도도 더 씁니다.", optFail: "바꾸지 못했습니다: ", pushOn: "알림 켜짐", pushOff: "알림 꺼짐", pushIos: "아이폰과 아이패드에서는 사파리의 공유 메뉴에서 '홈 화면에 추가'를 한 뒤, 홈 화면의 그 앱을 열어 알림을 켜세요.", pushNo: "이 브라우저에서는 알림을 켤 수 없습니다. https 주소와 푸시를 지원하는 브라우저가 필요합니다.", pushDenied: "이 사이트의 알림이 차단되어 있습니다. 기기나 브라우저 설정에서 허용해 주세요.", pushFail: "알림을 켜지 못했습니다: ", rename: "이름 바꾸기", renSave: "저장", renCancel: "취소", renFail: "이름을 바꾸지 못했습니다: ", sendErr: {nopics: "Codex와 agy에는 아직 사진과 파일을 보내지 못합니다", nodaemon: "Codex app-server 데몬이 떠 있지 않습니다", agyopen: "이 대화가 다른 곳(TUI나 웹)에 열려 있습니다. 지금 보내면 기록이 서로 덮어써집니다", agyrunning: "이 대화에 보낸 앞 메시지를 아직 처리하는 중입니다", agybusy: "agy 대화가 너무 많이 돌고 있습니다. 하나가 끝난 뒤 다시 보내 주세요", agyslow: "agy가 제시간에 대화를 시작하지 못해 취소했습니다", agyfail: "agy를 시작하지 못했습니다", codexopen: "다른 Codex 프로세스가 이 대화를 쓰고 있습니다. 그쪽에서 보내 주세요", codexproto: "Codex 데몬의 응답 형식을 알 수 없습니다(Codex 업데이트?)", nostop: "상태판이 시작한 작업이 없습니다. 실행 중인 곳에서 멈춰 주세요", notmux: "호스트에 tmux 서버가 없습니다", sidebusy: "앞 사이드 질문에 아직 답하는 중입니다", sideempty: "이 세션에는 아직 대화가 없습니다", taken: "Claude가 이미 읽었습니다", mixed: "함께 기다리는 메시지에 다시 보낼 수 없는 사진이 있습니다", pushfail: "푸시 서버가 시험 알림을 받지 않았습니다", badsub: "지원하지 않는 푸시 서버입니다", badname: "1자에서 60자까지 쓸 수 있습니다", norename: "터미널에서 이름이 바뀌지 않았습니다", idle: "지금은 작업 중이 아닙니다", nodlg: "터미널에 설정 창이 예상대로 뜨지 않았습니다", nochoice: "이 세션에서는 고를 수 없습니다", draft: "터미널에 치다 만 글이 있습니다", nodialog: "이미 닫힌 창입니다", big: "파일이 너무 큽니다", notpic: "사진 파일이 아닙니다", nopic: "서버에 사진이나 파일이 없습니다", upload: "파일을 저장하지 못했습니다", "key required": "접속 키가 필요합니다", blocked: "키를 여러 번 틀려 차단됨", waiting: "세션이 확인이나 선택을 기다리고 있습니다. Claude에서 먼저 답하세요.", notmux: "tmux 밖에서 띄운 세션입니다", gone: "끝난 세션입니다", fast: "너무 빨리 보냈습니다. 다시 눌러 주세요.", length: "글이 비었거나 10만 자를 넘습니다", off: "보내기가 꺼져 있습니다", tmux: "터미널에 입력하지 못했습니다"}, modeFlow: "흐름", modeRaw: "원문", modeSide: "사이드", newChat: "새 대화", newName: a => "새 " + a + " 대화", newHint: (a, dir) => "첫 메시지를 보내면 새 " + a + " 대화가 시작됩니다. " + dir + " 폴더에서 작업하고, 모델과 effort는 위 버튼에서 고릅니다.", sideHint: "작업을 멈추지 않고 이 대화에 대해 물어봅니다. Claude가 대화를 복사한 곳에서 답하므로 세션에는 아무것도 들어가지 않습니다. 파일은 읽을 수 있지만 고치지는 못합니다.", sideAsk: "사이드 질문", sideWait: "답하는 중…", sideNew: "새로 시작", sideToMain: "원문 입력칸에 넣기", sideStop: "중단", sideErr: {timeout: "5분 안에 답이 오지 않았습니다.", stopped: "중단했습니다.", noanswer: "답을 받지 못했습니다."}, sideMain: (q, a) => "사이드 채팅에서 나온 내용입니다.\n\n질문: " + q + "\n\n답: " + a, lblAsk: "요청", lblNote: "알림", lblRes: "결과", lblQ: "질문", flowWorking: "작업 중…", summarizing: "요약 중…", tools: n => "도구 " + n + "번", soundOn: "소리 켜짐", soundOff: "소리 꺼짐",
   },
 };
 const T = I18N[LANG];
@@ -788,6 +789,7 @@ async function tickOnce() {
     const d = await r.json();
     sendHere = !!CFG.send && r.headers.get("X-CCB-Send") !== "0";  // CCB_SEND=local: not through the proxy
     lastSessions = d.sessions || [];
+    agentModels = d.agentModels || {};
     lastSessions.forEach(x => { x.cls = classify(x, d.now); });
     reopenChat(); followChat(); drawPush(d.push);
     if (chatId) { chatState(d.now); loadChat(); }
@@ -1026,6 +1028,7 @@ const MODELS = ["Fable", "Opus", "Sonnet", "Haiku"], EFFORTS = ["low", "medium",
 const setBtn = document.getElementById("chatSet"), opts = document.getElementById("chatOpts");
 let optsOpen = false, setting = null;  // setting: the choice being applied, {id, value}
 setBtn.onclick = () => { optsOpen = !optsOpen; drawOpts(); };
+const optsClaude = el("div", "grp"), optsOther = el("div", "grp");
 [["model", T.optModel, MODELS], ["effort", "effort", EFFORTS]].forEach(([what, label, values]) => {
   const row = el("div"); row.append(el("span", "", label));
   values.forEach(v => {
@@ -1033,17 +1036,78 @@ setBtn.onclick = () => { optsOpen = !optsOpen; drawOpts(); };
     b.onclick = () => setOpt(what, v);
     row.append(b);
   });
-  opts.append(row);
+  optsClaude.append(row);
 });
-opts.append(el("p", "", T.optNote));
+optsClaude.append(el("p", "", T.optNote));
+opts.append(optsClaude, optsOther);
+// Codex and agy: the choice goes with the next message (the chat keeps it), so it is only remembered here till then
+let agentModels = {};
+const picks = {}, otherAgent = {};  // picks: chat id -> {model, effort}; otherAgent: chats started here -> agent
+const agentOf = id => isNew(id) ? id.slice(4) : (lastSessions.find(x => x.id === id) || {}).agent || otherAgent[id] || null;
+const EORD = ["none", "low", "medium", "high", "xhigh", "max", "ultra"];
+const effOrder = o => Object.keys(o).filter(Boolean).sort((a, b) => EORD.indexOf(a) - EORD.indexOf(b));
+function storedPick(agent) { try { return JSON.parse(localStorage.getItem("ccb-pick-" + agent) || "null"); } catch (e) { return null; } }
+function currentPick(id) {  // what the chat runs with now, as {model, effort}
+  const agent = agentOf(id), list = agentModels[agent] || [], s = lastSessions.find(x => x.id === id);
+  if (picks[id]) return picks[id];
+  if (isNew(id)) {
+    const p = storedPick(agent);
+    return p && list.some(m => m.id === p.model) ? p : null;  // null: the agent's own default (its config, not the menu's)
+  }
+  if (!s || !s.model) return null;
+  if (agent === "agy") { const m = list.find(m => m.names && s.model in m.names); return m ? {model: m.id, effort: m.names[s.model]} : null; }
+  return {model: s.model, effort: s.effort || ""};
+}
+function pickLabel(id) {
+  const agent = agentOf(id), p = currentPick(id), m = p && (agentModels[agent] || []).find(x => x.id === p.model);
+  if (!p) return T.optDefault;
+  return [m ? m.name : p.model, p.effort].filter(Boolean).join(" · ");
+}
+function choose(id, model, effort) {
+  const agent = agentOf(id), m = (agentModels[agent] || []).find(x => x.id === model);
+  if (!m) return;
+  const effs = effOrder(m.efforts);
+  if (!effs.includes(effort)) effort = effs.includes((currentPick(id) || {}).effort) ? currentPick(id).effort : (m.defaultEffort && effs.includes(m.defaultEffort) ? m.defaultEffort : effs.includes("high") ? "high" : effs[0] || "");
+  picks[id] = {model, effort};
+  try { localStorage.setItem("ccb-pick-" + agent, JSON.stringify(picks[id])); } catch (e) {}
+  drawOpts();
+}
+function drawOtherOpts(id) {
+  const agent = agentOf(id), list = agentModels[agent] || [], p = currentPick(id) || {};
+  const sig = JSON.stringify([id, list.map(m => m.id), p]);
+  if (optsOther.dataset.sig === sig) return;
+  optsOther.dataset.sig = sig; optsOther.textContent = "";
+  const row = el("div"); row.append(el("span", "", T.optModel));
+  list.forEach(m => { const b = el("button", m.id === p.model ? "cur" : "", m.name); b.type = "button"; b.onclick = () => choose(id, m.id, p.effort); row.append(b); });
+  optsOther.append(row);
+  const cur = list.find(m => m.id === p.model), effs = cur ? effOrder(cur.efforts) : [];
+  if (effs.length) {
+    const er = el("div"); er.append(el("span", "", "effort"));
+    effs.forEach(e => { const b = el("button", e === p.effort ? "cur" : "", e); b.type = "button"; b.onclick = () => choose(id, p.model, e); er.append(b); });
+    optsOther.append(er);
+  }
+  optsOther.append(el("p", "", T.optNoteOther));
+}
 function drawOpts() {
+  if (chatId && isOther(chatId)) {
+    const bottom = nearBottom(), show = formOn && (agentModels[agentOf(chatId)] || []).length > 0;
+    optsClaude.hidden = true; optsOther.hidden = false;
+    setBtn.textContent = pickLabel(chatId);
+    setBtn.classList.toggle("on", show);
+    setBtn.setAttribute("aria-expanded", String(show && optsOpen));
+    opts.classList.toggle("on", show && optsOpen);
+    if (show) drawOtherOpts(chatId);
+    if (bottom) toBottom();
+    return;
+  }
+  optsClaude.hidden = false; optsOther.hidden = true;
   const s = lastSessions.find(x => x.id === chatId), m = s ? modelShort(s) : "", bottom = nearBottom();
   const show = !!s && formOn;
   setBtn.textContent = [m || T.optModel, s && s.effort].filter(Boolean).join(" · ");
   setBtn.classList.toggle("on", show);
   setBtn.setAttribute("aria-expanded", String(show && optsOpen));
   opts.classList.toggle("on", show && optsOpen);
-  opts.querySelectorAll("button").forEach(b => {
+  optsClaude.querySelectorAll("button").forEach(b => {
     const v = b.dataset.v, cur = !!s && (MODELS.includes(v) ? m.startsWith(v) : s.effort === v);
     b.classList.toggle("cur", cur); b.setAttribute("aria-pressed", String(cur));
     b.classList.toggle("wait", !!setting && setting.value === v && setting.id === chatId);
@@ -1363,7 +1427,8 @@ async function sendChat() {
     if (mine.some(s => s.file && !s.name)) chatMsg.textContent = T.uploading;
     for (const s of mine) if (!s.name) s.name = s.file ? await post("/api/upload", "application/octet-stream", s.blob, s.label) : await post("/api/upload", "image/jpeg", s.blob);  // a retry does not upload again
     if (isNew(id)) chatMsg.textContent = T.starting;  // agy takes a few seconds to make the conversation
-    const res = await post("/api/send", "application/json", JSON.stringify({id, text, pics: mine.map(s => s.name)}));
+    const pk = isOther(id) && (picks[id] || (isNew(id) ? currentPick(id) : null));  // an existing chat keeps its own unless changed here
+    const res = await post("/api/send", "application/json", JSON.stringify({id, text, pics: mine.map(s => s.name), ...(pk ? {model: pk.model, effort: pk.effort} : {})}));
     if (isNew(id)) newId = JSON.parse(res).id;
   } catch (e) { err = String(e.message || e); }
   sending = false; chatBox.classList.remove("busy"); chatGo.disabled = picBtn.disabled = false; shotBar.classList.remove("busy");
@@ -1373,7 +1438,9 @@ async function sendChat() {
   delete shots[id]; delete reps[id];
   if (newId) {  // the chat exists now: carry on in it
     (pending[newId] = []).push({text, pics: [], at: Date.now()});
-    otherIds.add(newId); delete drafts[id];
+    otherIds.add(newId); delete drafts[id]; otherAgent[newId] = id.slice(4);
+    if (picks[id] || currentPick(id)) picks[newId] = picks[id] || currentPick(id);
+    delete picks[id];
     if (id === chatId) { chatText.value = ""; openChat(newId); tick(); }
     return;
   }
