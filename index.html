@@ -24,7 +24,13 @@ html, body { margin:0; background:var(--bg); color:var(--text);
   font-family:"Pretendard GOV Variable", "Pretendard GOV", -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
 body { padding:calc(max(env(safe-area-inset-top), 24px) + 13px) 14px calc(env(safe-area-inset-bottom) + 14px); }
 header { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin-bottom:12px; }
-h1 { font-size:19px; margin:0; font-weight:700; }
+h1 { font-size:19px; margin:0; font-weight:700; display:flex; align-items:baseline; gap:4px; }
+h1.tabbed > span[data-t] { display:none; }
+#tabs { display:flex; gap:2px; }
+#tabs button { font:inherit; color:var(--dim); background:none; border:0; padding:2px 8px; border-radius:7px; cursor:pointer; }
+#tabs button[aria-pressed="true"] { color:var(--text); background:color-mix(in srgb, var(--text) 8%, transparent); }
+#tabs button i { font-style:normal; font-size:12px; font-weight:700; color:#fff; background:var(--ask); border-radius:9px; padding:0 6px; margin-left:4px; vertical-align:3px; }
+#tabs button i.done { background:var(--done); }
 .counts { display:flex; gap:6px; }
 .pill { font-size:13px; padding:3px 9px; border-radius:999px; background:var(--card); color:var(--sub); }
 .pill b { color:var(--text); }
@@ -72,7 +78,6 @@ body { position:fixed; inset:0; overflow-y:auto; -webkit-overflow-scrolling:touc
 .lim .bar { position:relative; }
 .lim .bar b { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--sub); }
 .lim .proj { color:var(--done); }
-.agent { font-weight:700; color:var(--sub); letter-spacing:.02em; }
 .mode { border:1px solid currentColor; border-radius:5px; padding:0 4px; font-size:11px; line-height:1.4; }
 .mode.m-red { color:var(--ask); } .mode.m-org { color:var(--done); } .mode.m-blue { color:var(--busy); }
 /* Small screens (foldable cover screens, floating windows): less top padding */
@@ -382,7 +387,7 @@ html[data-theme="c"] a.chip { border-radius:0; background:#fff; color:#444; }
 <body>
 <div id="wrap">
 <header>
-  <h1 data-t="title"></h1>
+  <h1><span data-t="title"></span><span id="tabs" hidden><button type="button" data-tab="claude">Claude</button><button type="button" data-tab="codex">Codex</button></span></h1>
   <div class="counts" id="counts"></div>
   <div class="limits" id="limits"></div>
   <div class="tools">
@@ -404,7 +409,7 @@ html[data-theme="c"] a.chip { border-radius:0; background:#fff; color:#444; }
   <div id="chatMid"><div id="chatList"></div><button type="button" id="chatDown"></button><button type="button" id="chatQuote"></button></div>
   <div id="chatBar"><div id="chatStat"><span></span></div><button type="button" id="chatStop"></button></div><div id="chatMsg" role="status"></div><div id="chatDlg"><pre></pre><div></div></div><div id="chatReps"></div><div id="chatCmds"></div><div id="chatShots"></div>
   <!-- Not a form, autocomplete off, and "search" in the name: otherwise iOS Safari offers contact addresses here -->
-  <div id="chatForm"><button type="button" id="chatPic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5v15M4.5 12h15"/></svg></button><div id="addMenu" role="menu"></div><input type="file" id="chatFile" multiple hidden><textarea id="chatText" name="search-message" rows="1" maxlength="16000" autocomplete="off" autocapitalize="off"></textarea><button type="button" id="chatGo"></button></div></div>
+  <div id="chatForm"><button type="button" id="chatPic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5v15M4.5 12h15"/></svg></button><div id="addMenu" role="menu"></div><input type="file" id="chatFile" multiple hidden><textarea id="chatText" name="search-message" rows="1" maxlength="100000" autocomplete="off" autocapitalize="off"></textarea><button type="button" id="chatGo"></button></div></div>
 <div id="picView" role="dialog" aria-modal="true"><img alt=""><a target="_blank" rel="noopener" data-t="openOrig"></a></div>
 <div id="keybox"><form id="keyform">
   <div data-t="keyNeed"></div>
@@ -460,7 +465,7 @@ const I18N = {
     secAsk: "Needs you", secDone: "Just finished", secBusy: "Working", secRest: "Idle, last {h}h", secOld: "Idle, older",
     keyReq: "Access key required", blocked: "Too many wrong keys, blocked for 15 minutes",
     warn: (k, b) => "Public access, 24h: wrong key " + k + ", blocked " + b + ".  ", updated: "Updated ", lost: "Server unreachable, retrying",
-    wakeOn: "Keep awake on", wakeOff: "Keep awake off", wakeFail: "Keep awake failed", wakeTap: "Tap to keep awake", chat: "Chat", close: "Close", openClaude: "Open in Claude", chatEmpty: "No messages yet", chatFail: "Could not load the chat", loading: "Loading…", loadOlder: "Loading earlier messages…", toBottom: "Latest ↓", openOrig: "Open original", fileGone: "deleted", reply: "Reply", replyHint: "Reply to this part", repCount: n => n + (n === 1 ? " reply" : " replies") + " in the messages ↑", replyEmpty: "Write a reply or a message first.", delReply: "Remove this reply", quoteLong: "Too much text to quote. Select a shorter part.", newMsg: "New messages ↓", noteCompact: "Conversation was compacted", noteStop: "Stopped by you", noteTask: "Background task", images: n => n + (n > 1 ? " images" : " image"), answerIn: "Answer it in Claude", send: "Send", sendHint: "Message this session", sendPend: "sent, waiting for Claude", sendFail: "Not sent: ", dlgOk: "Select", dlgHere: "This session only", dlgClose: "Close", cmds: [["/clear", "start over"], ["/compact", "shorten the context"], ["/context", "what fills the context"], ["/usage", "plan usage"], ["/model", "choose a model"], ["/effort", "thinking effort"]], addPic: "Add pictures or files", delPic: "Remove", addCam: "Camera", addPhoto: "Photos", addFile: "Files", fileBig: "Files can be up to 50 MB: ", uploading: "Uploading…", openPic: "Open picture", picGone: "Picture deleted", picBad: "Could not read this file: ", picMax: n => "Up to " + n + " pictures and files at a time", stop: "Stop", stopSure: "Tap again to stop", stopFail: "Not stopped: ", cancel: "Cancel", cancelFail: "Not canceled: ", optModel: "Model", optNote: "Applies to this session only. After a model change the next reply re-reads the whole conversation, so it is slower and uses more of your limit.", optFail: "Not changed: ", pushOn: "Alerts on", pushOff: "Alerts off", pushIos: "On iPhone and iPad: open this page in Safari, choose Share > Add to Home Screen, then turn alerts on in that app.", pushNo: "This browser cannot show alerts here. It needs an https address and a browser with push support.", pushDenied: "Alerts are blocked for this site. Allow them in the device or browser settings.", pushFail: "Could not turn alerts on: ", rename: "Rename", renSave: "Save", renCancel: "Cancel", renFail: "Not renamed: ", sendErr: {sidebusy: "the previous side question is still being answered", sideempty: "this session has no conversation yet", taken: "Claude has already read it", mixed: "another waiting message has a picture that could not be sent again", pushfail: "the push service did not accept the test", badsub: "unknown push service", badname: "use 1 to 60 characters", norename: "the terminal did not take the new name", idle: "the session is not working", nodlg: "the terminal did not show the expected dialog", nochoice: "that choice is not offered here", draft: "there is unsent text in that terminal", nodialog: "the dialog is already closed", big: "the file is too large", notpic: "not a picture", nopic: "a picture or file is no longer on the server", upload: "could not save the file", "key required": "access key required", blocked: "too many wrong keys", waiting: "the session is waiting for an answer to a prompt. Answer it in Claude.", notmux: "this session does not run in tmux", gone: "the session has ended", fast: "too fast, try again", length: "the message is empty or longer than 16000 characters", off: "sending is off", tmux: "could not type into the terminal"}, modeFlow: "Flow", modeRaw: "Messages", modeSide: "Side", sideHint: "Ask about this conversation without interrupting it. Claude answers in a copy of the conversation: it can read files but not change them, and nothing reaches the session.", sideAsk: "Ask a side question", sideWait: "Answering…", sideNew: "Start over", sideToMain: "Use in the message box", sideStop: "Stop", sideErr: {timeout: "No answer within 5 minutes.", stopped: "Stopped.", noanswer: "No answer came back."}, sideMain: (q, a) => "From a side chat.\n\nQuestion: " + q + "\n\nAnswer: " + a, lblAsk: "Ask", lblNote: "Notice", lblRes: "Result", lblQ: "Q", flowWorking: "Working…", summarizing: "summarizing…", tools: n => n + " tool calls", soundOn: "Sound on", soundOff: "Sound off",
+    wakeOn: "Keep awake on", wakeOff: "Keep awake off", wakeFail: "Keep awake failed", wakeTap: "Tap to keep awake", chat: "Chat", close: "Close", openClaude: "Open in Claude", chatEmpty: "No messages yet", chatFail: "Could not load the chat", loading: "Loading…", loadOlder: "Loading earlier messages…", toBottom: "Latest ↓", openOrig: "Open original", fileGone: "deleted", reply: "Reply", replyHint: "Reply to this part", repCount: n => n + (n === 1 ? " reply" : " replies") + " in the messages ↑", replyEmpty: "Write a reply or a message first.", delReply: "Remove this reply", quoteLong: "Too much text to quote. Select a shorter part.", newMsg: "New messages ↓", noteCompact: "Conversation was compacted", noteStop: "Stopped by you", noteTask: "Background task", images: n => n + (n > 1 ? " images" : " image"), answerIn: "Answer it in Claude", send: "Send", sendHint: "Message this session", sendPend: "sent, waiting for Claude", sendFail: "Not sent: ", dlgOk: "Select", dlgHere: "This session only", dlgClose: "Close", cmds: [["/clear", "start over"], ["/compact", "shorten the context"], ["/context", "what fills the context"], ["/usage", "plan usage"], ["/model", "choose a model"], ["/effort", "thinking effort"]], addPic: "Add pictures or files", delPic: "Remove", addCam: "Camera", addPhoto: "Photos", addFile: "Files", fileBig: "Files can be up to 50 MB: ", uploading: "Uploading…", openPic: "Open picture", picGone: "Picture deleted", picBad: "Could not read this file: ", picMax: n => "Up to " + n + " pictures and files at a time", stop: "Stop", stopSure: "Tap again to stop", stopFail: "Not stopped: ", cancel: "Cancel", cancelFail: "Not canceled: ", optModel: "Model", optNote: "Applies to this session only. After a model change the next reply re-reads the whole conversation, so it is slower and uses more of your limit.", optFail: "Not changed: ", pushOn: "Alerts on", pushOff: "Alerts off", pushIos: "On iPhone and iPad: open this page in Safari, choose Share > Add to Home Screen, then turn alerts on in that app.", pushNo: "This browser cannot show alerts here. It needs an https address and a browser with push support.", pushDenied: "Alerts are blocked for this site. Allow them in the device or browser settings.", pushFail: "Could not turn alerts on: ", rename: "Rename", renSave: "Save", renCancel: "Cancel", renFail: "Not renamed: ", sendErr: {sidebusy: "the previous side question is still being answered", sideempty: "this session has no conversation yet", taken: "Claude has already read it", mixed: "another waiting message has a picture that could not be sent again", pushfail: "the push service did not accept the test", badsub: "unknown push service", badname: "use 1 to 60 characters", norename: "the terminal did not take the new name", idle: "the session is not working", nodlg: "the terminal did not show the expected dialog", nochoice: "that choice is not offered here", draft: "there is unsent text in that terminal", nodialog: "the dialog is already closed", big: "the file is too large", notpic: "not a picture", nopic: "a picture or file is no longer on the server", upload: "could not save the file", "key required": "access key required", blocked: "too many wrong keys", waiting: "the session is waiting for an answer to a prompt. Answer it in Claude.", notmux: "this session does not run in tmux", gone: "the session has ended", fast: "too fast, try again", length: "the message is empty or longer than 100000 characters", off: "sending is off", tmux: "could not type into the terminal"}, modeFlow: "Flow", modeRaw: "Messages", modeSide: "Side", sideHint: "Ask about this conversation without interrupting it. Claude answers in a copy of the conversation: it can read files but not change them, and nothing reaches the session.", sideAsk: "Ask a side question", sideWait: "Answering…", sideNew: "Start over", sideToMain: "Use in the message box", sideStop: "Stop", sideErr: {timeout: "No answer within 5 minutes.", stopped: "Stopped.", noanswer: "No answer came back."}, sideMain: (q, a) => "From a side chat.\n\nQuestion: " + q + "\n\nAnswer: " + a, lblAsk: "Ask", lblNote: "Notice", lblRes: "Result", lblQ: "Q", flowWorking: "Working…", summarizing: "summarizing…", tools: n => n + " tool calls", soundOn: "Sound on", soundOff: "Sound off",
   },
   ko: {
     title: "클로드 세션", tabTitle: "CC 세션", keyNeed: "이 주소는 접속 키가 필요합니다. 한 번 넣으면 이 기기에 저장됩니다.",
@@ -481,7 +486,7 @@ const I18N = {
     secAsk: "확인 필요", secDone: "방금 끝남", secBusy: "작업 중", secRest: "쉬는 중, {h}시간 안", secOld: "쉬는 중, {h}시간 넘음",
     keyReq: "접속 키 필요", blocked: "키를 여러 번 틀려 15분 동안 접속이 차단되었습니다",
     warn: (k, b) => "공개 주소 24시간: 틀린 키 " + k + "회, 차단 " + b + "회.  ", updated: "갱신 ", lost: "서버 연결 끊김, 다시 시도 중",
-    wakeOn: "화면 유지 켜짐", wakeOff: "화면 유지 꺼짐", wakeFail: "화면 유지 실패", wakeTap: "눌러서 화면 유지", chat: "대화", close: "닫기", openClaude: "Claude에서 열기", chatEmpty: "아직 메시지가 없습니다", chatFail: "대화를 불러오지 못했습니다", loading: "불러오는 중…", loadOlder: "이전 대화 불러오는 중…", openOrig: "원본 열기", fileGone: "지워진 파일", reply: "답글 달기", replyHint: "이 부분에 답글", repCount: n => "답글 " + n + "개 보기 ↑", replyEmpty: "답글이나 메시지를 쓴 뒤 보내세요.", delReply: "답글 빼기", quoteLong: "인용한 글이 너무 깁니다. 더 짧게 선택하세요.", toBottom: "맨 아래로 ↓", newMsg: "새 메시지 ↓", noteCompact: "대화가 길어져 앞부분이 요약됨", noteStop: "사용자가 중단함", noteTask: "백그라운드 작업", images: n => "이미지 " + n + "장", answerIn: "Claude에서 답하세요", send: "보내기", sendHint: "이 세션에 메시지 보내기", sendPend: "보냄, Claude가 받기를 기다리는 중", sendFail: "보내지 못함: ", dlgOk: "선택", dlgHere: "이 세션만", dlgClose: "닫기", cmds: [["/clear", "대화 비우기"], ["/compact", "대화 요약해 줄이기"], ["/context", "컨텍스트 사용량"], ["/usage", "요금제 사용량"], ["/model", "모델 고르기"], ["/effort", "생각 강도"]], addPic: "사진이나 파일 넣기", delPic: "빼기", addCam: "카메라", addPhoto: "사진", addFile: "파일", fileBig: "파일은 50MB까지 보낼 수 있습니다: ", uploading: "올리는 중…", openPic: "사진 크게 보기", picGone: "지워진 사진", picBad: "파일을 읽지 못했습니다: ", picMax: n => "사진과 파일은 한 번에 " + n + "개까지 보낼 수 있습니다", stop: "중단", stopSure: "한 번 더 누르면 중단", stopFail: "중단하지 못했습니다: ", cancel: "취소", cancelFail: "취소하지 못했습니다: ", optModel: "모델", optNote: "이 세션에만 적용됩니다. 모델을 바꾸면 다음 답에서 대화 전체를 다시 읽어 더 느리고 한도도 더 씁니다.", optFail: "바꾸지 못했습니다: ", pushOn: "알림 켜짐", pushOff: "알림 꺼짐", pushIos: "아이폰과 아이패드에서는 사파리의 공유 메뉴에서 '홈 화면에 추가'를 한 뒤, 홈 화면의 그 앱을 열어 알림을 켜세요.", pushNo: "이 브라우저에서는 알림을 켤 수 없습니다. https 주소와 푸시를 지원하는 브라우저가 필요합니다.", pushDenied: "이 사이트의 알림이 차단되어 있습니다. 기기나 브라우저 설정에서 허용해 주세요.", pushFail: "알림을 켜지 못했습니다: ", rename: "이름 바꾸기", renSave: "저장", renCancel: "취소", renFail: "이름을 바꾸지 못했습니다: ", sendErr: {sidebusy: "앞 사이드 질문에 아직 답하는 중입니다", sideempty: "이 세션에는 아직 대화가 없습니다", taken: "Claude가 이미 읽었습니다", mixed: "함께 기다리는 메시지에 다시 보낼 수 없는 사진이 있습니다", pushfail: "푸시 서버가 시험 알림을 받지 않았습니다", badsub: "지원하지 않는 푸시 서버입니다", badname: "1자에서 60자까지 쓸 수 있습니다", norename: "터미널에서 이름이 바뀌지 않았습니다", idle: "지금은 작업 중이 아닙니다", nodlg: "터미널에 설정 창이 예상대로 뜨지 않았습니다", nochoice: "이 세션에서는 고를 수 없습니다", draft: "터미널에 치다 만 글이 있습니다", nodialog: "이미 닫힌 창입니다", big: "파일이 너무 큽니다", notpic: "사진 파일이 아닙니다", nopic: "서버에 사진이나 파일이 없습니다", upload: "파일을 저장하지 못했습니다", "key required": "접속 키가 필요합니다", blocked: "키를 여러 번 틀려 차단됨", waiting: "세션이 확인이나 선택을 기다리고 있습니다. Claude에서 먼저 답하세요.", notmux: "tmux 밖에서 띄운 세션입니다", gone: "끝난 세션입니다", fast: "너무 빨리 보냈습니다. 다시 눌러 주세요.", length: "글이 비었거나 16000자를 넘습니다", off: "보내기가 꺼져 있습니다", tmux: "터미널에 입력하지 못했습니다"}, modeFlow: "흐름", modeRaw: "원문", modeSide: "사이드", sideHint: "작업을 멈추지 않고 이 대화에 대해 물어봅니다. Claude가 대화를 복사한 곳에서 답하므로 세션에는 아무것도 들어가지 않습니다. 파일은 읽을 수 있지만 고치지는 못합니다.", sideAsk: "사이드 질문", sideWait: "답하는 중…", sideNew: "새로 시작", sideToMain: "원문 입력칸에 넣기", sideStop: "중단", sideErr: {timeout: "5분 안에 답이 오지 않았습니다.", stopped: "중단했습니다.", noanswer: "답을 받지 못했습니다."}, sideMain: (q, a) => "사이드 채팅에서 나온 내용입니다.\n\n질문: " + q + "\n\n답: " + a, lblAsk: "요청", lblNote: "알림", lblRes: "결과", lblQ: "질문", flowWorking: "작업 중…", summarizing: "요약 중…", tools: n => "도구 " + n + "번", soundOn: "소리 켜짐", soundOff: "소리 꺼짐",
+    wakeOn: "화면 유지 켜짐", wakeOff: "화면 유지 꺼짐", wakeFail: "화면 유지 실패", wakeTap: "눌러서 화면 유지", chat: "대화", close: "닫기", openClaude: "Claude에서 열기", chatEmpty: "아직 메시지가 없습니다", chatFail: "대화를 불러오지 못했습니다", loading: "불러오는 중…", loadOlder: "이전 대화 불러오는 중…", openOrig: "원본 열기", fileGone: "지워진 파일", reply: "답글 달기", replyHint: "이 부분에 답글", repCount: n => "답글 " + n + "개 보기 ↑", replyEmpty: "답글이나 메시지를 쓴 뒤 보내세요.", delReply: "답글 빼기", quoteLong: "인용한 글이 너무 깁니다. 더 짧게 선택하세요.", toBottom: "맨 아래로 ↓", newMsg: "새 메시지 ↓", noteCompact: "대화가 길어져 앞부분이 요약됨", noteStop: "사용자가 중단함", noteTask: "백그라운드 작업", images: n => "이미지 " + n + "장", answerIn: "Claude에서 답하세요", send: "보내기", sendHint: "이 세션에 메시지 보내기", sendPend: "보냄, Claude가 받기를 기다리는 중", sendFail: "보내지 못함: ", dlgOk: "선택", dlgHere: "이 세션만", dlgClose: "닫기", cmds: [["/clear", "대화 비우기"], ["/compact", "대화 요약해 줄이기"], ["/context", "컨텍스트 사용량"], ["/usage", "요금제 사용량"], ["/model", "모델 고르기"], ["/effort", "생각 강도"]], addPic: "사진이나 파일 넣기", delPic: "빼기", addCam: "카메라", addPhoto: "사진", addFile: "파일", fileBig: "파일은 50MB까지 보낼 수 있습니다: ", uploading: "올리는 중…", openPic: "사진 크게 보기", picGone: "지워진 사진", picBad: "파일을 읽지 못했습니다: ", picMax: n => "사진과 파일은 한 번에 " + n + "개까지 보낼 수 있습니다", stop: "중단", stopSure: "한 번 더 누르면 중단", stopFail: "중단하지 못했습니다: ", cancel: "취소", cancelFail: "취소하지 못했습니다: ", optModel: "모델", optNote: "이 세션에만 적용됩니다. 모델을 바꾸면 다음 답에서 대화 전체를 다시 읽어 더 느리고 한도도 더 씁니다.", optFail: "바꾸지 못했습니다: ", pushOn: "알림 켜짐", pushOff: "알림 꺼짐", pushIos: "아이폰과 아이패드에서는 사파리의 공유 메뉴에서 '홈 화면에 추가'를 한 뒤, 홈 화면의 그 앱을 열어 알림을 켜세요.", pushNo: "이 브라우저에서는 알림을 켤 수 없습니다. https 주소와 푸시를 지원하는 브라우저가 필요합니다.", pushDenied: "이 사이트의 알림이 차단되어 있습니다. 기기나 브라우저 설정에서 허용해 주세요.", pushFail: "알림을 켜지 못했습니다: ", rename: "이름 바꾸기", renSave: "저장", renCancel: "취소", renFail: "이름을 바꾸지 못했습니다: ", sendErr: {sidebusy: "앞 사이드 질문에 아직 답하는 중입니다", sideempty: "이 세션에는 아직 대화가 없습니다", taken: "Claude가 이미 읽었습니다", mixed: "함께 기다리는 메시지에 다시 보낼 수 없는 사진이 있습니다", pushfail: "푸시 서버가 시험 알림을 받지 않았습니다", badsub: "지원하지 않는 푸시 서버입니다", badname: "1자에서 60자까지 쓸 수 있습니다", norename: "터미널에서 이름이 바뀌지 않았습니다", idle: "지금은 작업 중이 아닙니다", nodlg: "터미널에 설정 창이 예상대로 뜨지 않았습니다", nochoice: "이 세션에서는 고를 수 없습니다", draft: "터미널에 치다 만 글이 있습니다", nodialog: "이미 닫힌 창입니다", big: "파일이 너무 큽니다", notpic: "사진 파일이 아닙니다", nopic: "서버에 사진이나 파일이 없습니다", upload: "파일을 저장하지 못했습니다", "key required": "접속 키가 필요합니다", blocked: "키를 여러 번 틀려 차단됨", waiting: "세션이 확인이나 선택을 기다리고 있습니다. Claude에서 먼저 답하세요.", notmux: "tmux 밖에서 띄운 세션입니다", gone: "끝난 세션입니다", fast: "너무 빨리 보냈습니다. 다시 눌러 주세요.", length: "글이 비었거나 10만 자를 넘습니다", off: "보내기가 꺼져 있습니다", tmux: "터미널에 입력하지 못했습니다"}, modeFlow: "흐름", modeRaw: "원문", modeSide: "사이드", sideHint: "작업을 멈추지 않고 이 대화에 대해 물어봅니다. Claude가 대화를 복사한 곳에서 답하므로 세션에는 아무것도 들어가지 않습니다. 파일은 읽을 수 있지만 고치지는 못합니다.", sideAsk: "사이드 질문", sideWait: "답하는 중…", sideNew: "새로 시작", sideToMain: "원문 입력칸에 넣기", sideStop: "중단", sideErr: {timeout: "5분 안에 답이 오지 않았습니다.", stopped: "중단했습니다.", noanswer: "답을 받지 못했습니다."}, sideMain: (q, a) => "사이드 채팅에서 나온 내용입니다.\n\n질문: " + q + "\n\n답: " + a, lblAsk: "요청", lblNote: "알림", lblRes: "결과", lblQ: "질문", flowWorking: "작업 중…", summarizing: "요약 중…", tools: n => "도구 " + n + "번", soundOn: "소리 켜짐", soundOff: "소리 꺼짐",
   },
 };
 const T = I18N[LANG];
@@ -626,7 +631,6 @@ function card(s, now) {
   if (s.error && s.cls !== "rest") a.append(el("div", "err", T.failed + s.error));
 
   const meta = el("div", "meta");
-  if (s.agent === "codex") meta.append(el("span", "agent", "Codex"));
   if (s.permMode) meta.append(el("span", "mode " + (MODE_CLS[s.permMode] || ""), T.modes[s.permMode] || s.permMode));
   const p = ctxPct(s);
   if (p != null) {
@@ -655,7 +659,7 @@ function card(s, now) {
 function chip(s, now) {
   const a = opener(s, "chip");
   const p = ctxPct(s);
-  a.append(el("span", "cname", (s.agent === "codex" ? "Codex · " : "") + s.name), el("span", "cinfo", T.ago(ago(now - (idleAt(s) || now))) + (s.rssMB ? ", " + s.rssMB + "MB" : "")));
+  a.append(el("span", "cname", s.name), el("span", "cinfo", T.ago(ago(now - (idleAt(s) || now))) + (s.rssMB ? ", " + s.rssMB + "MB" : "")));
   if (s.bridge) a.append(link(s, el("a", "gobtn", "Claude")));
   return a;
 }
@@ -804,7 +808,19 @@ async function tickOnce() {
     if (newAsk || (anyAsk && REMIND_MS > 0 && lastAskChime && Date.now() - lastAskChime > REMIND_MS)) { chime("ask"); lastAskChime = Date.now(); }
     else if (newDone) chime("done");
     if (!anyAsk) lastAskChime = 0; else if (!lastAskChime) lastAskChime = Date.now();
-    const by = c => S.filter(s => s.cls === c);
+    // Claude and Codex each have a tab; the tab bar shows only while there are Codex threads
+    const hasCx = S.some(s => s.agent === "codex"), tabs = document.getElementById("tabs");
+    if (!hasCx) boardTab = "claude";
+    tabs.hidden = !hasCx; tabs.parentNode.classList.toggle("tabbed", hasCx);
+    tabs.querySelectorAll("button").forEach(b => {
+      const k = b.dataset.tab, mine = S.filter(s => (s.agent === "codex" ? "codex" : "claude") === k);
+      b.setAttribute("aria-pressed", k === boardTab);
+      b.textContent = k === "codex" ? "Codex" : "Claude";
+      const na = mine.filter(s => s.cls === "ask").length, nd = mine.filter(s => s.cls === "done").length;
+      if (k !== boardTab && (na || nd)) b.append(el("i", na ? "" : "done", String(na || nd)));  // what needs a look on the other tab
+    });
+    const V = S.filter(s => (s.agent === "codex" ? "codex" : "claude") === boardTab);
+    const by = c => V.filter(s => s.cls === c);
     const recent = (a, b) => (ts(b.since) || 0) - (ts(a.since) || 0);
     const quiet = (a, b) => (idleAt(b) || 0) - (idleAt(a) || 0);
     const ask = by("ask").sort(recent), done = by("done").sort(quiet);
@@ -814,11 +830,11 @@ async function tickOnce() {
     if (Date.now() - pressAt < 2000) { lastOk = Date.now(); return; }
     const was = boardBefore();
     const counts = document.getElementById("counts"); counts.textContent = "";
-    [["ask", T.pills[0], ask.length], ["done", T.pills[1], done.length], ["busy", T.pills[2], busy.length], ["busy", T.pills[3], S.reduce((n, s) => n + agentsOf(s), 0)], ["", T.pills[4], S.length]]
+    [["ask", T.pills[0], ask.length], ["done", T.pills[1], done.length], ["busy", T.pills[2], busy.length], ["busy", T.pills[3], V.reduce((n, s) => n + agentsOf(s), 0)], ["", T.pills[4], V.length]]
       .forEach(([c, l, n]) => { const p = el("span", "pill " + c); p.append(l + " "); p.append(el("b", "", String(n))); counts.append(p); });
     const lim = document.getElementById("limits"); lim.textContent = "";
     const L = d.limits || {};
-    [limitBar(T.lim5, L.five_hour, 5), limitBar(T.lim7, L.seven_day, 168)].forEach(x => x && lim.append(x));
+    if (boardTab === "claude") [limitBar(T.lim5, L.five_hour, 5), limitBar(T.lim7, L.seven_day, 168)].forEach(x => x && lim.append(x));
     if (d.mem) {  // host memory: sessions slow down or die when it fills up
       const m = el("div", "lim");
       m.append(el("div", "", T.mem(d.mem.pct, d.mem.swapPct)));
@@ -840,10 +856,10 @@ async function tickOnce() {
       if (d.disk.pct >= 90) i.style.background = "var(--ask)"; else if (d.disk.pct >= 80) i.style.background = "var(--done)";
       bar.append(i); m.append(bar); lim.append(m);
     }
-    if (d.api && typeof d.api.balance === "number") {  // estimated balance of the API key used for summaries
+    if (boardTab === "claude" && d.api && typeof d.api.balance === "number") {  // estimated balance of the API key used for summaries
       lim.append(el("div", "lim", T.api(d.api.balance.toFixed(2), d.api.today.toFixed(2))));
     }
-    if (Array.isArray(d.tokensToday)) lim.append(el("div", "lim", T.today + tokText(d.tokensToday)));
+    if (boardTab === "claude" && Array.isArray(d.tokensToday)) lim.append(el("div", "lim", T.today + tokText(d.tokensToday)));
 
     section("secAsk", T.secAsk, ask, s => card(s, now), "grid");
     section("secDone", T.secDone, done, s => card(s, now), "grid");
@@ -876,6 +892,15 @@ document.addEventListener("touchend", e => { const t = Date.now(); if (t - lastT
 // Chat view: recent messages (/api/chat), plus a message box in the raw view when the server allows it (CCB_SEND).
 // Cards are redrawn every few seconds, so one capture listener on the document catches the tap on a card. The Claude
 // button inside a card is a plain link and is left to the browser.
+let boardTab = "claude";
+try { if (localStorage.getItem("ccb-tab") === "codex") boardTab = "codex"; } catch (e) {}
+document.getElementById("tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-tab]");
+  if (!b || b.dataset.tab === boardTab) return;
+  boardTab = b.dataset.tab;
+  try { localStorage.setItem("ccb-tab", boardTab); } catch (e) {}
+  boardSeen = null; pressAt = 0; tick();
+});
 let chatId = null, chatPid = null, lastSessions = [], tapMoved = false, tapY = 0, tapX = 0;
 document.addEventListener("touchstart", e => { tapMoved = e.touches.length > 1; tapX = e.touches[0].clientX; tapY = e.touches[0].clientY; }, {passive: true, capture: true});
 document.addEventListener("touchmove", e => { if (Math.hypot(e.touches[0].clientX - tapX, e.touches[0].clientY - tapY) > 10) tapMoved = true; }, {passive: true, capture: true});
@@ -1336,7 +1361,7 @@ chatText.addEventListener("input", () => { growText(); drawCmds(); });
 // Replies: text selected in the messages becomes a quote with its own comment. Several can be collected; they are sent
 // together with the message box, in the same form the Claude app uses: "<!-- reply N -->", the "> " lines, the comment
 const quoteBtn = document.getElementById("chatQuote"), chatMid = document.getElementById("chatMid"), repBar = document.getElementById("chatReps");
-const reps = {}, REP = /^<!-- reply ?\d* -->[ \t]*\n/m, SEND_MAX = 16000;  // reps, per session: [{quote, note}]
+const reps = {}, REP = /^<!-- reply ?\d* -->[ \t]*\n/m, SEND_MAX = 100000;  // reps, per session: [{quote, note}]
 let quoteText = "", quoteTimer = 0;
 quoteBtn.textContent = T.reply;
 // The selection as plain text that keeps its structure: list markers, nesting, and tabs between table cells

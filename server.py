@@ -661,8 +661,8 @@ def _pane(sid):
     if not sock:
         return d, None, None
 
-    def tmux(*a):
-        return subprocess.run(["tmux", "-S", sock, *a], capture_output=True, text=True, timeout=5, check=True).stdout.strip("\n")
+    def tmux(*a, data=None):
+        return subprocess.run(["tmux", "-S", sock, *a], input=data, capture_output=True, text=True, timeout=5, check=True).stdout.strip("\n")
     return d, tmux, pane.group(1)
 
 
@@ -939,7 +939,17 @@ def stop_turn(sid, take):
     return 200, json.dumps({"back": back}, ensure_ascii=False)
 
 
+TYPE_MAX = 4000  # bytes; tmux refuses a command over about 16 KB, so longer text is pasted instead of typed
+
+
 def _submit(tmux, pane, text):
+    if len(text.encode()) > TYPE_MAX:  # pasted as one block, as a paste from the keyboard would be ("[Pasted text #1]")
+        buf = "ccb-" + uuid.uuid4().hex[:8]
+        tmux("load-buffer", "-b", buf, "-", data=text)
+        tmux("paste-buffer", "-p", "-d", "-b", buf, "-t", pane)
+        time.sleep(0.8)
+        tmux("send-keys", "-t", pane, "Enter")
+        return
     for i, line in enumerate(text.split("\n")):
         if i:
             tmux("send-keys", "-t", pane, "C-j")  # a new line inside Claude Code's input box
@@ -1010,7 +1020,7 @@ def cancel_queued(sid, q):
     return (200, json.dumps({"text": one["text"], "pics": one["pics"]}, ensure_ascii=False)) if found else (409, "taken")
 
 
-TEXT_MAX = 16000  # quotes of earlier messages make a message long
+TEXT_MAX = 100000  # quotes of earlier messages make a message long
 
 
 def send_text(sid, text, pics=()):
@@ -1051,7 +1061,7 @@ def send_text(sid, text, pics=()):
 # (claude -p --resume --fork-session, nothing saved), so the session itself is not touched and can keep working.
 # It runs on the host through a session's tmux server, since this container has no Claude Code. Read-only tools only.
 SIDE_DIR = os.path.join(SL_DIR, "side")  # a subfolder: the *.json files directly in SL_DIR are read as statusline data
-SIDE_MAX = 4000
+SIDE_MAX = 20000
 SIDE_KEEP = 40
 SIDE_HISTORY = 30000  # characters of earlier side questions and answers given with a new one
 SIDE_SECS = 300
@@ -1513,7 +1523,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, name, "text/plain") if name else self._send(415, "notpic", "text/plain")
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            if not 0 < n <= 100000:
+            if not 0 < n <= 600000:  # 100000 characters of Korean text are about 300 KB
                 return self._send(400, "length", "text/plain")
             req = json.loads(self.rfile.read(n))
             if path == "/api/push":  # {"sub": subscription, "lang", "test"} turns a device on, {"off": endpoint} turns it off
