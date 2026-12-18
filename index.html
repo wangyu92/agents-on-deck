@@ -375,14 +375,6 @@ html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out inf
 /* Server out of reach: a pill at the top, over the board and the chat alike (the footer line is off screen) */
 #netBad { position:fixed; z-index:60; left:50%; top:calc(env(safe-area-inset-top) + 6px); transform:translateX(-50%); display:none; max-width:calc(100% - 28px); padding:6px 14px; border-radius:999px; background:var(--ask); color:var(--on-accent, #fff); font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; box-shadow:0 2px 10px rgba(0,0,0,.2); pointer-events:none; }
 #netBad.on { display:block; animation:ccbappear .2s ease; }
-/* Wide screens (iPad landscape, desktop): the chat reads in one 820px column in the middle instead of across the whole
-   width. Padding, not max-width, so the list still scrolls from the screen edge and the bars keep their full-width lines. */
-@media (min-width:900px) {
-  #chatList, #chatForm, #chatReps, #chatCmds, #chatShots, #chatMsg, #chatDlg pre, #chatDlg div { padding-left:max(14px, calc((100% - 820px) / 2 + 14px)); padding-right:max(14px, calc((100% - 820px) / 2 + 14px)); }
-  #chatBar { padding-left:max(0px, calc((100% - 820px) / 2)); padding-right:max(0px, calc((100% - 820px) / 2)); }
-  #addMenu { left:max(14px, calc((100% - 820px) / 2 + 14px)); }
-  #chatDown { right:max(16px, calc((100% - 820px) / 2 + 16px)); }
-}
 
 /* ===== Design A: departure board (black background, monospace, row based) ===== */
 html[data-theme="a"] { --bg:#000; --card:#000; --card2:#000; --line:#222; --text:#f2c14e; --sub:#b88f35; --dim:#6e5a2c;
