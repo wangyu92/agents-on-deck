@@ -93,7 +93,7 @@ body { position:fixed; inset:0; overflow-y:auto; -webkit-overflow-scrolling:touc
   #chat #chatTtl { flex:1 1 40%; }
   #chat .chead .brk { display:block; flex:0 0 100%; height:0; margin-top:-8px; }
   #chat .chead .seg { margin-right:auto; }
-  #chat .chead button { padding:5px 10px; }
+  #chat .chead button, #chat .chead #chatOpen { padding:5px 10px; }
   #chat .chead .seg button { padding:5px 9px; }
 }
 #chatOpen .sm, #chatOpen .lg { display:inline; } #chatOpen .sm { display:none; }
@@ -116,13 +116,14 @@ a.card, a.chip { cursor:pointer; -webkit-user-select:none; user-select:none; }
 #renIn { flex:1; min-width:0; height:36px; padding:0 10px; font:inherit; font-size:16px; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:8px; touch-action:auto; user-select:text; -webkit-user-select:text; }
 #chat .chead.ren > :not(#renBox), #chat .chead.ren > #chatSet.on { display:none; } #chat .chead.ren > #renBox { display:flex; }
 #chat .chead b { font-size:15px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#chat .chead button { font:inherit; font-size:14px; padding:5px 14px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
+#chat .chead button, #chat .chead #chatOpen { font:inherit; font-size:14px; padding:5px 14px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
+#chat .chead #chatOpen { display:inline-flex; align-items:center; box-sizing:border-box; text-decoration:none; cursor:pointer; -webkit-touch-callout:none; }
 #chat .chead .seg { display:flex; flex:none; }
 #chat .chead .seg button { border-radius:0; color:var(--sub); }
 #chat .chead .seg button:first-child { border-radius:8px 0 0 8px; border-right:0; }
 #chat .chead .seg button:last-child { border-radius:0 8px 8px 0; }
 #chat .chead .seg button[aria-pressed="true"] { background:var(--text); border-color:var(--text); color:var(--card); }
-#chat .chead button { white-space:nowrap; min-height:34px; }
+#chat .chead button, #chat .chead #chatOpen { white-space:nowrap; min-height:34px; }
 #chatMid { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; }
 #chatDown { position:absolute; right:16px; bottom:12px; visibility:hidden; opacity:0; transform:translateY(8px) scale(.96); transition:opacity .18s ease, transform .18s ease, background-color .18s ease, visibility 0s .18s; font:inherit; font-size:13px; padding:8px 14px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--text); box-shadow:0 2px 10px rgba(0,0,0,.2); }
 #chatDown.on { visibility:visible; opacity:1; transform:none; transition:opacity .22s ease, transform .22s cubic-bezier(.2,.8,.2,1), background-color .18s ease, visibility 0s; }
@@ -177,7 +178,7 @@ a.card, a.chip { transition:transform .16s ease, opacity .16s ease; }
 a.card:active, a.chip:active { transform:scale(.985); opacity:.8; }
 a.card:has(.gobtn:active), a.chip:has(.gobtn:active) { transform:none; opacity:1; }
 .gobtn, .tools button, #chat button { transition:transform .14s ease, background-color .18s ease, color .18s ease, border-color .18s ease, opacity .18s ease; }
-.gobtn:active, .tools button:active, #chat .chead button:active, #chatGo:active { transform:scale(.94); }
+.gobtn:active, .tools button:active, #chat .chead button:active, #chat .chead #chatOpen:active, #chatGo:active { transform:scale(.94); }
 #chatText { transition:border-color .18s ease; }
 html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out infinite; animation-delay:var(--phase, 0s); }
 /* Chat rows rise in at the edge they scroll in from and fade at the edge they leave by. The browser ties this to the
@@ -415,7 +416,7 @@ html[data-theme="c"] a.chip { border-radius:0; background:#fff; color:#444; }
 <div id="foot"></div>
 </div>
 <div id="chatBack"></div>
-<div id="chat" role="dialog" aria-modal="true" aria-labelledby="chatName"><div class="chead"><div id="chatTtl"><b id="chatName"></b><button type="button" id="chatRen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5 4 20z"/></svg></button></div><div id="renBox"><input type="text" id="renIn" name="search-title" maxlength="60" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><button type="button" id="renOk"></button><button type="button" id="renNo"></button></div><button type="button" id="chatSet" aria-expanded="false" aria-controls="chatOpts"></button><i class="brk"></i><div class="seg"><button type="button" id="modeFlow"></button><button type="button" id="modeRaw"></button><button type="button" id="modeSide"></button></div><button type="button" id="chatOpen"></button><button type="button" id="chatClose"></button></div>
+<div id="chat" role="dialog" aria-modal="true" aria-labelledby="chatName"><div class="chead"><div id="chatTtl"><b id="chatName"></b><button type="button" id="chatRen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5 4 20z"/></svg></button></div><div id="renBox"><input type="text" id="renIn" name="search-title" maxlength="60" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><button type="button" id="renOk"></button><button type="button" id="renNo"></button></div><button type="button" id="chatSet" aria-expanded="false" aria-controls="chatOpts"></button><i class="brk"></i><div class="seg"><button type="button" id="modeFlow"></button><button type="button" id="modeRaw"></button><button type="button" id="modeSide"></button></div><a id="chatOpen" role="button" draggable="false"></a><button type="button" id="chatClose"></button></div>
   <div id="chatOpts"></div>
   <div id="chatMid"><div id="chatList"></div><button type="button" id="chatDown"></button><button type="button" id="chatQuote"></button></div>
   <div id="chatBar"><div id="chatStat"><span></span></div><button type="button" id="chatStop"></button></div><div id="chatMsg" role="status"></div><div id="chatDlg"><pre></pre><div></div></div><div id="chatReps"></div><div id="chatCmds"></div><div id="chatShots"></div>
@@ -997,7 +998,9 @@ function openChat(id) {
   const ln = s ? linkName(s) : "";
   ob.style.display = ln ? "" : "none";
   if (ln) { ob.textContent = ""; ob.append(el("span", "lg", T.openIn(ln)), el("span", "sm", ln)); }
-  ob.onclick = () => { const a = link(s, document.createElement("a")), o = outUrl(a.href); if (o) location.href = o; else if (a.target) window.open(a.href, "_blank", "noopener"); else location.href = a.href; };
+  // a real link, like the button on the card: a link opened by script does not hand over to the app (iOS universal links)
+  ob.removeAttribute("href"); ob.removeAttribute("target"); ob.removeAttribute("rel");
+  if (s && ln) link(s, ob);
   document.getElementById("chat").classList.add("on");
   document.getElementById("chatBack").classList.add("on");
   chatState(Date.now());
