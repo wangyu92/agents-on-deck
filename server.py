@@ -12,6 +12,7 @@ from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # find sibling modules even under python -I
 import transcript  # noqa: E402
+import codex  # noqa: E402
 
 import tokens  # noqa: E402
 TOK = tokens.Tokens(os.path.join(os.path.expanduser("~"), ".cache", "cc-board", "tokens.state"))
@@ -383,6 +384,27 @@ def _live_ids():
     return set(_live_status())
 
 
+_CODEX = [0.0, []]
+_CODEX_LOCK = threading.Lock()
+
+
+def _codex():
+    """Recent Codex threads (codex.threads), shared for two seconds. Empty when Codex is not installed."""
+    with _CODEX_LOCK:
+        if time.time() - _CODEX[0] > 2:
+            try:
+                _CODEX[1] = codex.threads(OLD_HOURS)
+            except Exception as e:  # keep the board working if the rollout format changes
+                print("codex:", repr(e)[:200], flush=True)
+                _CODEX[1] = []
+            _CODEX[0] = time.time()
+        return _CODEX[1]
+
+
+def _codex_path(sid):
+    return next((t["path"] for t in _codex() if t["id"] == sid), None)
+
+
 def _live_status():
     """{session id: registry status} for sessions whose process is alive."""
     st = {}
@@ -390,6 +412,8 @@ def _live_status():
         d = _load(f)
         if d and isinstance(d.get("pid"), int) and alive(d["pid"]) and d.get("sessionId") not in _SIDE_IDS:
             st[d.get("sessionId")] = d.get("status")
+    for t in _codex():
+        st[t["id"]] = t["info"]["status"]
     return st
 
 
@@ -418,11 +442,11 @@ def _prewarm_flows():
         time.sleep(20)
 
 
-def flow(sid, jp, busy):
+def flow(sid, jp, busy, read=transcript.turns):
     """The session as a list of request/result pairs. Finished turns are summarized by the API (cached);
     the running turn and turns still waiting for a summary show shortened original text."""
     out = []
-    ts = transcript.turns(jp)
+    ts = read(jp)
     if SUM:  # queue the newest turns first
         for t in reversed(ts[:-1] if busy else ts):
             SUM.flow(sid, t["prompt"], t["replies"])
@@ -1375,6 +1399,13 @@ def snapshot():
         for k in [k for k in s if k.startswith("_")]:  # never send raw text to the screen
             del s[k]
         out.append(s)
+    for t in _codex():  # Codex threads: read from its rollout files, shown but not driven from here
+        s = dict(t["info"], id=t["id"], agent="codex", pid=None, tmux=None, bridge=None, waitingFor=None)
+        if SUM and _wants_summary(s):
+            s["aiSummary"] = SUM.get(t["id"], s.get("_fullPrompt") or "", s.get("_fullText") or "")
+        for k in [k for k in s if k.startswith("_")]:
+            del s[k]
+        out.append(s)
     try:  # send a version so browsers reload when the UI file changes
         ui_ver = int(os.path.getmtime(os.path.join(HERE, "index.html")))
     except OSError:
@@ -1616,8 +1647,15 @@ class H(BaseHTTPRequestHandler):
             sid = q.get("id", [""])[0]
             if not _SID.match(sid) or sid not in _live_ids():
                 return self._send(404, "session not found", "text/plain")
-            jp = _find_jsonl(sid)  # None until the first message of a new session
             n = q.get("n", ["40"])[0]
+            cp = _codex_path(sid)
+            if cp:
+                d = codex.conversation(cp, min(1000, max(1, int(n))) if n.isdecimal() else 40)
+                ms = d["messages"]
+                sig = "%d-%s-%s-%s-%d" % (len(ms), ms[0]["k"] if ms else "", ms[-1]["k"] if ms else "", ms[-1].get("n", "") if ms else "", d["more"])
+                d = {"same": True} if q.get("sig", [""])[0] == sig else d
+                return self._send(200, json.dumps({**d, "sig": sig, "canSend": False, "queued": [], "screen": None}, ensure_ascii=False), "application/json; charset=utf-8")
+            jp = _find_jsonl(sid)  # None until the first message of a new session
             d = transcript.conversation(jp, min(1000, max(1, int(n))) if n.isdecimal() else 40) if jp else {"messages": [], "more": False}
             ms = d["messages"]
             sig = "%d-%s-%s-%s-%d" % (len(ms), ms[0]["k"] if ms else "", ms[-1]["k"] if ms else "", ms[-1].get("n", "") if ms else "", d["more"])
@@ -1638,8 +1676,9 @@ class H(BaseHTTPRequestHandler):
             live = _live_status() if _SID.match(sid) else {}
             if sid not in live:
                 return self._send(404, "session not found", "text/plain")
-            jp = _find_jsonl(sid)
-            body = {"turns": flow(sid, jp, live[sid] == "busy") if jp else [], "summaries": SUM is not None}
+            cp = _codex_path(sid)
+            jp = cp or _find_jsonl(sid)
+            body = {"turns": flow(sid, jp, live[sid] == "busy", codex.turns if cp else transcript.turns) if jp else [], "summaries": SUM is not None}
             self._send(200, json.dumps(body, ensure_ascii=False), "application/json; charset=utf-8")
         elif path in STATIC:
             name, ctype = STATIC[path]

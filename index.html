@@ -72,6 +72,7 @@ body { position:fixed; inset:0; overflow-y:auto; -webkit-overflow-scrolling:touc
 .lim .bar { position:relative; }
 .lim .bar b { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--sub); }
 .lim .proj { color:var(--done); }
+.agent { font-weight:700; color:var(--sub); letter-spacing:.02em; }
 .mode { border:1px solid currentColor; border-radius:5px; padding:0 4px; font-size:11px; line-height:1.4; }
 .mode.m-red { color:var(--ask); } .mode.m-org { color:var(--done); } .mode.m-blue { color:var(--busy); }
 /* Small screens (foldable cover screens, floating windows): less top padding */
@@ -625,6 +626,7 @@ function card(s, now) {
   if (s.error && s.cls !== "rest") a.append(el("div", "err", T.failed + s.error));
 
   const meta = el("div", "meta");
+  if (s.agent === "codex") meta.append(el("span", "agent", "Codex"));
   if (s.permMode) meta.append(el("span", "mode " + (MODE_CLS[s.permMode] || ""), T.modes[s.permMode] || s.permMode));
   const p = ctxPct(s);
   if (p != null) {
@@ -653,7 +655,7 @@ function card(s, now) {
 function chip(s, now) {
   const a = opener(s, "chip");
   const p = ctxPct(s);
-  a.append(el("span", "cname", s.name), el("span", "cinfo", T.ago(ago(now - (idleAt(s) || now))) + (s.rssMB ? ", " + s.rssMB + "MB" : "")));
+  a.append(el("span", "cname", (s.agent === "codex" ? "Codex · " : "") + s.name), el("span", "cinfo", T.ago(ago(now - (idleAt(s) || now))) + (s.rssMB ? ", " + s.rssMB + "MB" : "")));
   if (s.bridge) a.append(link(s, el("a", "gobtn", "Claude")));
   return a;
 }
@@ -892,8 +894,13 @@ let pressAt = 0;
 document.addEventListener("pointerdown", () => { pressAt = Date.now(); }, {passive: true, capture: true});
 ["pointerup", "pointercancel"].forEach(t => document.addEventListener(t, () => setTimeout(() => { pressAt = 0; }, 60), {passive: true, capture: true}));
 function openChat(id) {
-  const s = lastSessions.find(x => x.id === id);
+  const s = lastSessions.find(x => x.id === id), cx = !!s && s.agent === "codex";
   saveDraft(); drawDialog(null); endRename(); optsOpen = false; stopSure = 0;
+  if (cx && chatMode === "side") { chatMode = "raw"; document.getElementById("chat").classList.remove("side"); chatText.placeholder = T.sendHint; }  // no side chat for Codex
+  document.getElementById("modeSide").style.display = cx ? "none" : "";
+  document.getElementById("modeSide").setAttribute("aria-pressed", chatMode === "side");
+  document.getElementById("modeRaw").setAttribute("aria-pressed", chatMode === "raw");
+  document.getElementById("modeFlow").setAttribute("aria-pressed", chatMode === "flow");
   if (!(history.state && history.state.chat)) history.pushState({chat: 1}, "");  // the Back gesture closes the chat
   chatId = id; chatPid = s ? s.pid : null;
   chatText.value = (chatMode === "side" ? sideDrafts : drafts)[id] || ""; chatMsg.textContent = ""; growText(); drawShots(); drawReps(); drawCmds();

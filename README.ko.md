@@ -16,6 +16,7 @@ English: [README.md](README.md)
 - 화면 위쪽: 구역별 세션 수, 오늘 토큰, 5시간과 주간 한도 막대(지금 사용 속도로 계산한 소진 예상 시각), 소리, 화면 꺼짐 방지.
 - 카드의 Claude 버튼을 누르면 그 세션을 claude.ai/code나 Claude 앱에서 엽니다(원격 세션일 때).
 - 카드를 누르면 그 세션의 흐름을 보여 줍니다. 요청 하나마다 "요청"과 "결과" 두 줄로 요약하고(최근 40개, 요약 기능이 켜져 있을 때), "원문" 버튼을 누르면 메시지(요청, 응답, 도구 호출)를 그대로 봅니다. 위로 올리면 이전 메시지를 더 불러옵니다. 요약은 요청마다 한 번 Claude API를 부르고 결과를 `~/.cache/cc-board/flows.json`에 저장합니다. 작업 중인 요청은 끝난 뒤 요약합니다. 서버가 살아 있는 세션들의 요청을 미리 요약해 두므로(20초마다 새 요청 확인), 대화 창을 열면 요약이 대부분 준비되어 있습니다. `CCB_SEND`를 켜면 원문 화면에서 세션에 메시지를 보낼 수도 있습니다(아래). 메시지 전문이 보이므로 접속 키를 꼭 켜 둡니다.
+- Codex 대화(`~/.codex`가 있을 때)도 Codex 표시를 붙인 카드로 보여 줍니다. 작업 중인지 끝났는지, 마지막 요청과 답, 모델, effort, context %, 토큰, 실행 중인 서브에이전트 수가 나옵니다. 흐름과 원문도 Claude 세션처럼 열리지만 보기만 합니다(입력칸과 사이드 채팅 없음). `codex exec` 실행은 보여 주지 않습니다.
 - 글자 크기는 고정이고, 세션이 한 화면에 다 들어가지 않으면 세로로 스크롤합니다. 기기가 다크 모드면 색만 어둡게 바꿉니다.
 
 ## 필요한 것
@@ -130,7 +131,9 @@ CCB_AUTH=always python3 -I ~/cc-board/server.py
 3. `~/.claude/projects/*/<sessionId>.jsonl`: transcript 끝부분(마지막 요청, 현재 도구, 마지막 응답, 권한 모드). 토큰은 `tokens.py`가 읽은 위치부터 이어 읽어 셉니다(`~/.cache/cc-board/tokens.state`).
 4. `<sessionId>/subagents/`: 실행 중인 서브에이전트와 workflow 에이전트 수. 30분(`CCB_AGENT_STALE_MIN`) 넘게 기록이 없는 에이전트는 뺍니다.
 
-1번과 3번은 Claude Code의 공개되지 않은 내부 파일입니다. Claude Code가 형식을 바꾸면 일부 값이 비어 보일 수 있지만, 상태판은 계속 작동합니다.
+5. `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`과 `~/.codex/session_index.jsonl`(읽기 전용으로 연결): 최근 `CCB_OLD_HOURS` 안에 기록된 Codex 대화와 그 이름. 마지막 턴이 시작되고 끝나지 않았으면 작업 중으로 봅니다. 끝나지 않은 턴이라도 파일이 15분 넘게 그대로면 끝난 것으로 봅니다.
+
+1번, 3번, 5번은 Claude Code와 Codex의 공개되지 않은 내부 파일입니다. 형식이 바뀌면 일부 값이 비어 보일 수 있지만, 상태판은 계속 작동합니다.
 
 ## 파일
 
@@ -138,6 +141,7 @@ CCB_AUTH=always python3 -I ~/cc-board/server.py
 | --- | --- |
 | `server.py` | HTTP 서버, 세션 정보 모으기, 접속 키 |
 | `transcript.py` | transcript 끝부분 읽기 |
+| `codex.py` | Codex 기록 파일 읽기(선택) |
 | `tokens.py` | 세션별, 날짜별 토큰 세기 |
 | `summarizer.py` | Claude API 한 줄 요약(선택) |
 | `push.py` | 푸시 알림(선택) |

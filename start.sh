@@ -43,6 +43,9 @@ if [ ! -s "$key" ]; then
   (umask 077; head -c 18 /dev/urandom | base64 | tr '+/' '-_' > "$key")
   echo "Created access key: $key"
 fi
+# Codex threads are shown when Codex is installed; otherwise an empty folder takes the place of ~/.codex
+if [ -d "$CCB_HOME/.codex" ]; then CCB_CODEX="$CCB_HOME/.codex"; else CCB_CODEX="$CCB_HOME/.cache/cc-board/no-codex"; mkdir -p "$CCB_CODEX"; fi
+export CCB_CODEX
 [ -s "$CCB_HOME/.config/anthropic/api_key" ] || echo "Summaries off: no $CCB_HOME/.config/anthropic/api_key (optional)."
 
 docker compose up -d --build --force-recreate

@@ -16,6 +16,7 @@ Dark mode: [docs/screenshot-dark.png](docs/screenshot-dark.png). All sessions in
 - The header shows counts, today's tokens, 5-hour and weekly limit bars (with when you would run out at the current pace), sound, and keep-awake.
 - The Claude button on a card opens that session on claude.ai/code or in the Claude app (for remote sessions).
 - Tapping a card shows the flow of the session: each request and its result as two short lines (the last 40, when summaries are on). The Messages button switches to the messages themselves (prompts, replies, tool calls); scroll up to load earlier ones. Each request is summarized once with the Claude API and cached in `~/.cache/cc-board/flows.json`; a running request is summarized after it ends. The server summarizes the requests of all live sessions ahead of time (checking every 20 seconds), so the view usually opens with summaries ready. Both views update live. With `CCB_SEND` on, the Messages view also has a box for sending a message to the session (below). This shows full message text, so keep the access key on.
+- Codex threads (if `~/.codex` exists) appear as cards marked Codex: working or finished, last request and reply, model, effort, context %, tokens, and running sub-agents. Their flow and messages open like Claude sessions, but read only: no message box, no side chat. `codex exec` runs are not shown.
 - Text stays the same size; when the sessions do not fit, the page scrolls. Dark mode follows the device.
 
 ## Requirements
@@ -130,7 +131,9 @@ The memory and CPU bars read Linux `/proc`, so they are missing on macOS. The di
 3. `~/.claude/projects/*/<sessionId>.jsonl`: the end of the transcript (last prompt, running tool, last reply, permission mode). `tokens.py` counts tokens incrementally (`~/.cache/cc-board/tokens.state`).
 4. `<sessionId>/subagents/`: running subagents and workflow agents. Agents with no activity for 30 minutes (`CCB_AGENT_STALE_MIN`) are not counted.
 
-Items 1 and 3 are undocumented Claude Code internals. If Claude Code changes their format, some values may go blank; the board is written to keep running anyway.
+5. `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` and `~/.codex/session_index.jsonl` (mounted read-only): Codex threads written to in the last `CCB_OLD_HOURS` and their names. A thread is working while its last turn has started and not ended; an unfinished turn in a file untouched for 15 minutes counts as ended.
+
+Items 1, 3 and 5 are undocumented Claude Code and Codex internals. If either changes its format, some values may go blank; the board is written to keep running anyway.
 
 ## Files
 
@@ -138,6 +141,7 @@ Items 1 and 3 are undocumented Claude Code internals. If Claude Code changes the
 | --- | --- |
 | `server.py` | HTTP server, session data, access key |
 | `transcript.py` | Reads the end of each transcript |
+| `codex.py` | Reads Codex rollout files (optional) |
 | `tokens.py` | Token counts per session and per day |
 | `summarizer.py` | One-line summaries with the Claude API (optional) |
 | `push.py` | Push notifications (optional) |
