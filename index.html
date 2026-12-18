@@ -1028,6 +1028,13 @@ const MODELS = ["Fable", "Opus", "Sonnet", "Haiku"], EFFORTS = ["low", "medium",
 const setBtn = document.getElementById("chatSet"), opts = document.getElementById("chatOpts");
 let optsOpen = false, setting = null;  // setting: the choice being applied, {id, value}
 setBtn.onclick = () => { optsOpen = !optsOpen; drawOpts(); };
+// Close the menu on a tap anywhere outside it (or outside its button)
+document.addEventListener("pointerdown", e => {
+  if (!optsOpen) return;
+  const t = e.target;
+  if (!t.isConnected || opts.contains(t) || setBtn.contains(t)) return;
+  optsOpen = false; drawOpts();
+}, true);
 const optsClaude = el("div", "grp"), optsOther = el("div", "grp");
 [["model", T.optModel, MODELS], ["effort", "effort", EFFORTS]].forEach(([what, label, values]) => {
   const row = el("div"); row.append(el("span", "", label));
