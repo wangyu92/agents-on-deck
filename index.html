@@ -660,8 +660,11 @@ const linkName = s => s.agent === "agy" ? (agyRemote ? "agy" : "") : s.agent ===
 function link(s, node) {
   if (s.agent === "codex") {  // the link the Codex app makes for a thread; the ChatGPT app opens it (universal link)
     if (!codexRemote) return node;
-    node.href = "https://chatgpt.com/codex/open-app?codex_thread_id=" + encodeURIComponent(s.id);
-    node.target = "_blank"; node.rel = "noopener";
+    const u = "https://chatgpt.com/codex/open-app?codex_thread_id=" + encodeURIComponent(s.id);
+    if (ANDROID) {  // a plain link opens in Chrome's in-app tab: name the ChatGPT app, with the web page if it is not installed
+      node.href = "intent://" + u.slice(8) + "#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.openai.chatgpt;S.browser_fallback_url=" + encodeURIComponent(u) + ";end";
+      node.removeAttribute("target");
+    } else { node.href = u; node.target = "_blank"; node.rel = "noopener"; }
     return node;
   }
   if (s.agent === "agy") {
