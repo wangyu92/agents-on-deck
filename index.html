@@ -655,14 +655,15 @@ document.addEventListener("click", e => {
   location.href = o;
 }, true);
 // Where a session can be taken over: Claude through its remote session, agy through the remote-control daemon's web
-let agyRemote = null, codexRemote = false;
+let agyRemote = null, codexRemote = false, codexHost = null;
 const linkName = s => s.agent === "agy" ? (agyRemote ? "agy" : "") : s.agent === "codex" ? (codexRemote ? "Codex" : "") : s.agent ? "" : s.bridge ? "Claude" : "";
 function link(s, node) {
   if (s.agent === "codex") {  // the link the Codex app makes for a thread; the ChatGPT app opens it (universal link)
     if (!codexRemote) return node;
     const u = "https://chatgpt.com/codex/open-app?codex_thread_id=" + encodeURIComponent(s.id);
-    if (ANDROID) {  // a plain link opens in Chrome's in-app tab: name the ChatGPT app, with the web page if it is not installed
-      node.href = "intent://" + u.slice(8) + "#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.openai.chatgpt;S.browser_fallback_url=" + encodeURIComponent(u) + ";end";
+    if (ANDROID) {  // the Android app takes /codex/remote/thread/<id>?hostId= (not open-app); a plain link stays in Chrome's in-app tab, so the intent names the app
+      const a = codexHost ? "https://chatgpt.com/codex/remote/thread/" + encodeURIComponent(s.id) + "?hostId=" + encodeURIComponent(codexHost) : "https://chatgpt.com/codex";
+      node.href = "intent://" + a.slice(8) + "#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.openai.chatgpt;S.browser_fallback_url=" + encodeURIComponent(u) + ";end";
       node.removeAttribute("target");
     } else { node.href = u; node.target = "_blank"; node.rel = "noopener"; }
     return node;
@@ -931,7 +932,7 @@ async function tickOnce() {
     const d = await r.json();
     sendHere = !!CFG.send && r.headers.get("X-CCB-Send") !== "0";  // CCB_SEND=local: not through the proxy
     lastSessions = d.sessions || [];
-    agentModels = d.agentModels || {}; agyRemote = d.agyRemote || null; codexRemote = !!d.codexRemote;
+    agentModels = d.agentModels || {}; agyRemote = d.agyRemote || null; codexRemote = !!d.codexRemote; codexHost = d.codexHost || null;
     lastSessions.forEach(x => { x.cls = classify(x, d.now); });
     reopenChat(); followChat(); drawPush(d.push);
     if (chatId) { chatState(d.now); loadChat(); }

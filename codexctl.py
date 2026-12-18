@@ -10,7 +10,7 @@ The protocol is marked experimental by Codex; field names here were checked agai
 Server-to-client requests (approvals, token refresh) are never answered here, so turns started here run with
 approvalPolicy "never": nobody would be there to approve a command.
 """
-import base64, json, os, socket, struct
+import base64, json, os, socket, struct, time
 
 LINK = os.path.join(os.path.expanduser("~"), ".codex", "app-server-control", "app-server-control.sock")
 TIMEOUT = 15
@@ -256,6 +256,28 @@ def remote_enabled():
             return bool(json.load(fh).get("remoteControlEnabled")) and available()
     except (OSError, ValueError, AttributeError):
         return False
+
+
+_HOST = [0, None]
+
+
+def host_id():
+    """The id the ChatGPT app knows this machine by (remote control enrollment), cached for a minute. Its Android app
+    opens a thread from chatgpt.com/codex/remote/thread/<thread>?hostId=<this>."""
+    if time.time() - _HOST[0] > 60:
+        _HOST[0], _HOST[1] = time.time(), None
+        try:
+            import sqlite3
+            db = os.path.join(os.path.expanduser("~"), ".codex", "state_5.sqlite")
+            c = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=2)
+            try:
+                r = c.execute("SELECT server_id FROM remote_control_enrollments ORDER BY updated_at DESC LIMIT 1").fetchone()
+            finally:
+                c.close()
+            _HOST[1] = r[0] if r and r[0] else None
+        except Exception:  # noqa: BLE001 - a missing table or locked file only drops the Android thread link
+            pass
+    return _HOST[1]
 
 
 def rename(tid, name):
