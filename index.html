@@ -387,7 +387,7 @@ html[data-theme="c"] a.chip { border-radius:0; background:#fff; color:#444; }
 <body>
 <div id="wrap">
 <header>
-  <h1><span data-t="title"></span><span id="tabs" hidden><button type="button" data-tab="claude">Claude</button><button type="button" data-tab="codex">Codex</button></span></h1>
+  <h1><span data-t="title"></span><span id="tabs" hidden><button type="button" data-tab="claude">Claude</button><button type="button" data-tab="codex">Codex</button><button type="button" data-tab="agy">agy</button></span></h1>
   <div class="counts" id="counts"></div>
   <div class="limits" id="limits"></div>
   <div class="tools">
@@ -809,17 +809,19 @@ async function tickOnce() {
     else if (newDone) chime("done");
     if (!anyAsk) lastAskChime = 0; else if (!lastAskChime) lastAskChime = Date.now();
     // Claude and Codex each have a tab; the tab bar shows only while there are Codex threads
-    const hasCx = S.some(s => s.agent === "codex"), tabs = document.getElementById("tabs");
-    if (!hasCx) boardTab = "claude";
-    tabs.hidden = !hasCx; tabs.parentNode.classList.toggle("tabbed", hasCx);
+    const tabOf = s => s.agent || "claude", tabs = document.getElementById("tabs"), have = new Set(S.map(tabOf));
+    have.add("claude");
+    if (!have.has(boardTab)) boardTab = "claude";
+    tabs.hidden = have.size < 2; tabs.parentNode.classList.toggle("tabbed", have.size > 1);
     tabs.querySelectorAll("button").forEach(b => {
-      const k = b.dataset.tab, mine = S.filter(s => (s.agent === "codex" ? "codex" : "claude") === k);
+      const k = b.dataset.tab, mine = S.filter(s => tabOf(s) === k);
+      b.hidden = !have.has(k);
       b.setAttribute("aria-pressed", k === boardTab);
-      b.textContent = k === "codex" ? "Codex" : "Claude";
+      b.textContent = TAB_NAMES[k];
       const na = mine.filter(s => s.cls === "ask").length, nd = mine.filter(s => s.cls === "done").length;
       if (k !== boardTab && (na || nd)) b.append(el("i", na ? "" : "done", String(na || nd)));  // what needs a look on the other tab
     });
-    const V = S.filter(s => (s.agent === "codex" ? "codex" : "claude") === boardTab);
+    const V = S.filter(s => tabOf(s) === boardTab);
     const by = c => V.filter(s => s.cls === c);
     const recent = (a, b) => (ts(b.since) || 0) - (ts(a.since) || 0);
     const quiet = (a, b) => (idleAt(b) || 0) - (idleAt(a) || 0);
@@ -834,7 +836,7 @@ async function tickOnce() {
       .forEach(([c, l, n]) => { const p = el("span", "pill " + c); p.append(l + " "); p.append(el("b", "", String(n))); counts.append(p); });
     const lim = document.getElementById("limits"); lim.textContent = "";
     const L = d.limits || {};
-    const CL = boardTab === "codex" ? d.codexLimits || {} : L;  // Codex limits come from its own records
+    const CL = boardTab === "claude" ? L : (d.otherLimits || {})[boardTab] || {};  // Codex and agy limits come from their own records
     [limitBar(T.lim5, CL.five_hour, 5), limitBar(T.lim7, CL.seven_day, 168)].forEach(x => x && lim.append(x));
     if (d.mem) {  // host memory: sessions slow down or die when it fills up
       const m = el("div", "lim");
@@ -893,8 +895,9 @@ document.addEventListener("touchend", e => { const t = Date.now(); if (t - lastT
 // Chat view: recent messages (/api/chat), plus a message box in the raw view when the server allows it (CCB_SEND).
 // Cards are redrawn every few seconds, so one capture listener on the document catches the tap on a card. The Claude
 // button inside a card is a plain link and is left to the browser.
+const TAB_NAMES = {claude: "Claude", codex: "Codex", agy: "agy"};
 let boardTab = "claude";
-try { if (localStorage.getItem("ccb-tab") === "codex") boardTab = "codex"; } catch (e) {}
+try { const t = localStorage.getItem("ccb-tab"); if (TAB_NAMES[t]) boardTab = t; } catch (e) {}
 document.getElementById("tabs").addEventListener("click", e => {
   const b = e.target.closest("button[data-tab]");
   if (!b || b.dataset.tab === boardTab) return;
@@ -920,7 +923,7 @@ let pressAt = 0;
 document.addEventListener("pointerdown", () => { pressAt = Date.now(); }, {passive: true, capture: true});
 ["pointerup", "pointercancel"].forEach(t => document.addEventListener(t, () => setTimeout(() => { pressAt = 0; }, 60), {passive: true, capture: true}));
 function openChat(id) {
-  const s = lastSessions.find(x => x.id === id), cx = !!s && s.agent === "codex";
+  const s = lastSessions.find(x => x.id === id), cx = !!s && !!s.agent;  // Codex and agy: read only
   saveDraft(); drawDialog(null); endRename(); optsOpen = false; stopSure = 0;
   if (cx && chatMode === "side") { chatMode = "raw"; document.getElementById("chat").classList.remove("side"); chatText.placeholder = T.sendHint; }  // no side chat for Codex
   document.getElementById("modeSide").style.display = cx ? "none" : "";

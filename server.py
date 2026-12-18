@@ -13,6 +13,7 @@ from urllib.parse import unquote
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # find sibling modules even under python -I
 import transcript  # noqa: E402
 import codex  # noqa: E402
+import agy  # noqa: E402
 
 import tokens  # noqa: E402
 TOK = tokens.Tokens(os.path.join(os.path.expanduser("~"), ".cache", "cc-board", "tokens.state"))
@@ -384,33 +385,62 @@ def _live_ids():
     return set(_live_status())
 
 
-_CODEX = [0.0, []]
-_CODEX_LOCK = threading.Lock()
+# Other agents, read from their own files and shown read only: {"agent": name, "mod": reader module}
+OTHERS = {"codex": codex, "agy": agy}
+_OTHER = [0.0, []]
+_OTHER_LOCK = threading.Lock()
 
 
 def _codex():
-    """Recent Codex threads (codex.threads), shared for two seconds. Empty when Codex is not installed."""
-    with _CODEX_LOCK:
-        if time.time() - _CODEX[0] > 2:
-            try:
-                _CODEX[1] = codex.threads(OLD_HOURS)
-            except Exception as e:  # keep the board working if the rollout format changes
-                print("codex:", repr(e)[:200], flush=True)
-                _CODEX[1] = []
-            _CODEX[0] = time.time()
-        return _CODEX[1]
+    """Recent Codex and agy threads ({"id", "path", "info", "agent"}), shared for two seconds.
+    Empty for an agent that is not installed."""
+    with _OTHER_LOCK:
+        if time.time() - _OTHER[0] > 2:
+            out = []
+            for name, mod in OTHERS.items():
+                try:
+                    out += [dict(t, agent=name) for t in mod.threads(OLD_HOURS)]
+                except Exception as e:  # keep the board working if their file format changes
+                    print(name + ":", repr(e)[:200], flush=True)
+            _OTHER[:] = [time.time(), out]
+        return _OTHER[1]
 
 
-def _codex_limits():
+def _other_limits():
+    out = {}
+    for name, mod in OTHERS.items():
+        try:
+            out[name] = mod.limits()
+        except Exception as e:
+            print(name + " limits:", repr(e)[:200], flush=True)
+    return out
+
+
+def _other(sid):
+    """(reader module, path) of a Codex or agy thread, or (None, None)."""
+    t = next((t for t in _codex() if t["id"] == sid), None)
+    return (OTHERS[t["agent"]], t["path"]) if t else (None, None)
+
+
+_AGY_AT = [0.0]
+
+
+def _agy_usage():
+    """Run `agy usage --json` on the host every 10 minutes while agy threads are on the board. It needs agy's own
+    sign-in, which the container does not have, so it runs through tmux like the side chat."""
+    if not any(t["agent"] == "agy" for t in _codex()) or time.time() - _AGY_AT[0] < 600:
+        return
+    _AGY_AT[0] = time.time()
+    tmux, _ = _side_runner(None)
+    if not tmux:
+        return
+    d = shlex.quote(agy.SCRATCH)
+    cmd = ('mkdir -p %s && A=$(command -v agy || echo "$HOME/bin/agy") && TMPDIR=%s timeout 60 "$A" usage --json '
+           '> %s/usage.tmp 2>/dev/null && mv %s/usage.tmp %s/usage.json' % (d, d, d, d, d))
     try:
-        return codex.limits()
-    except Exception as e:
-        print("codex limits:", repr(e)[:200], flush=True)
-        return None
-
-
-def _codex_path(sid):
-    return next((t["path"] for t in _codex() if t["id"] == sid), None)
+        tmux("run-shell", "-b", "-c", HOME, cmd)
+    except (subprocess.SubprocessError, OSError) as e:
+        print("agy usage:", repr(e)[:200], flush=True)
 
 
 def _live_status():
@@ -1417,8 +1447,9 @@ def snapshot():
         for k in [k for k in s if k.startswith("_")]:  # never send raw text to the screen
             del s[k]
         out.append(s)
-    for t in _codex():  # Codex threads: read from its rollout files, shown but not driven from here
-        s = dict(t["info"], id=t["id"], agent="codex", pid=None, tmux=None, bridge=None, waitingFor=None)
+    _agy_usage()
+    for t in _codex():  # Codex and agy threads: read from their own files, shown but not driven from here
+        s = dict(t["info"], id=t["id"], agent=t["agent"], pid=None, tmux=None, bridge=None, waitingFor=None)
         if SUM and _wants_summary(s):
             s["aiSummary"] = SUM.get(t["id"], s.get("_fullPrompt") or "", s.get("_fullText") or "")
         for k in [k for k in s if k.startswith("_")]:
@@ -1428,7 +1459,7 @@ def snapshot():
         ui_ver = int(os.path.getmtime(os.path.join(HERE, "index.html")))
     except OSError:
         ui_ver = None
-    return {"now": int(time.time() * 1000), "limits": limits, "codexLimits": _codex_limits(), "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
+    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _other_limits(), "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
 
 
 _SNAP_LOCK = threading.Lock()
@@ -1666,9 +1697,9 @@ class H(BaseHTTPRequestHandler):
             if not _SID.match(sid) or sid not in _live_ids():
                 return self._send(404, "session not found", "text/plain")
             n = q.get("n", ["40"])[0]
-            cp = _codex_path(sid)
+            mod, cp = _other(sid)
             if cp:
-                d = codex.conversation(cp, min(1000, max(1, int(n))) if n.isdecimal() else 40)
+                d = mod.conversation(cp, min(1000, max(1, int(n))) if n.isdecimal() else 40)
                 ms = d["messages"]
                 sig = "%d-%s-%s-%s-%d" % (len(ms), ms[0]["k"] if ms else "", ms[-1]["k"] if ms else "", ms[-1].get("n", "") if ms else "", d["more"])
                 d = {"same": True} if q.get("sig", [""])[0] == sig else d
@@ -1694,9 +1725,9 @@ class H(BaseHTTPRequestHandler):
             live = _live_status() if _SID.match(sid) else {}
             if sid not in live:
                 return self._send(404, "session not found", "text/plain")
-            cp = _codex_path(sid)
+            mod, cp = _other(sid)
             jp = cp or _find_jsonl(sid)
-            body = {"turns": flow(sid, jp, live[sid] == "busy", codex.turns if cp else transcript.turns) if jp else [], "summaries": SUM is not None}
+            body = {"turns": flow(sid, jp, live[sid] == "busy", mod.turns if cp else transcript.turns) if jp else [], "summaries": SUM is not None}
             self._send(200, json.dumps(body, ensure_ascii=False), "application/json; charset=utf-8")
         elif path in STATIC:
             name, ctype = STATIC[path]

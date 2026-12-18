@@ -39,3 +39,6 @@ services:
       - ${CCB_HOME}/.config/anthropic:${CCB_HOME}/.config/anthropic:ro
       # Codex threads (optional): start.sh points this at an empty folder when Codex is not installed
       - ${CCB_CODEX:-${CCB_HOME}/.cache/cc-board/no-codex}:${CCB_HOME}/.codex:ro
+      # Antigravity CLI (agy) conversations and titles (optional), the same way
+      - ${CCB_AGY_CONV:-${CCB_HOME}/.cache/cc-board/no-agy}:${CCB_HOME}/.gemini/antigravity-cli/conversations:ro
+      - ${CCB_AGY_CACHE:-${CCB_HOME}/.cache/cc-board/no-agy}:${CCB_HOME}/.gemini/antigravity-cli/cache:ro

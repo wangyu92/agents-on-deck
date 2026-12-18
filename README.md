@@ -16,7 +16,8 @@ Dark mode: [docs/screenshot-dark.png](docs/screenshot-dark.png). All sessions in
 - The header shows counts, today's tokens, 5-hour and weekly limit bars (with when you would run out at the current pace), sound, and keep-awake.
 - The Claude button on a card opens that session on claude.ai/code or in the Claude app (for remote sessions).
 - Tapping a card shows the flow of the session: each request and its result as two short lines (the last 40, when summaries are on). The Messages button switches to the messages themselves (prompts, replies, tool calls); scroll up to load earlier ones. Each request is summarized once with the Claude API and cached in `~/.cache/cc-board/flows.json`; a running request is summarized after it ends. The server summarizes the requests of all live sessions ahead of time (checking every 20 seconds), so the view usually opens with summaries ready. Both views update live. With `CCB_SEND` on, the Messages view also has a box for sending a message to the session (below). This shows full message text, so keep the access key on.
-- Codex threads (if `~/.codex` exists) get their own Codex tab next to Claude in the title; the other tab shows how many of its sessions need you or just finished. The Codex tab shows Codex's 5-hour and weekly limits, taken from the last usage Codex recorded in its own files (so they update when Codex runs). Codex cards show: working or finished, last request and reply, model, effort, context %, tokens, and running sub-agents. Their flow and messages open like Claude sessions, but read only: no message box, no side chat. `codex exec` runs are not shown.
+- Codex threads (if `~/.codex` exists) get their own Codex tab next to Claude in the title; the other tab shows how many of its sessions need you or just finished. The Codex tab shows Codex's 5-hour and weekly limits, taken from the last usage Codex recorded in its own files (so they update when Codex runs).
+- Antigravity CLI (agy) conversations (if `~/.gemini/antigravity-cli` exists) get an agy tab the same way, read only: conversations typed in the TUI or sent from the web or phone; `agy -p` runs are not shown. Its tab shows the Gemini models' 5-hour and weekly limits, from `agy usage --json`, which the server runs on the host through tmux every 10 minutes while agy conversations are on the board. Codex cards show: working or finished, last request and reply, model, effort, context %, tokens, and running sub-agents. Their flow and messages open like Claude sessions, but read only: no message box, no side chat. `codex exec` runs are not shown.
 - Long messages (over 4 KB) are pasted into Claude Code as one block, as a paste from the keyboard is; a message can be up to 100,000 characters.
 - Text stays the same size; when the sessions do not fit, the page scrolls. Dark mode follows the device.
 
@@ -133,8 +134,9 @@ The memory and CPU bars read Linux `/proc`, so they are missing on macOS. The di
 4. `<sessionId>/subagents/`: running subagents and workflow agents. Agents with no activity for 30 minutes (`CCB_AGENT_STALE_MIN`) are not counted.
 
 5. `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` and `~/.codex/session_index.jsonl` (mounted read-only): Codex threads written to in the last `CCB_OLD_HOURS` and their names. A thread is working while its last turn has started and not ended; an unfinished turn in a file untouched for 15 minutes counts as ended.
+6. `~/.gemini/antigravity-cli/conversations/<id>.db` (SQLite with protobuf rows, read from a copy so the WAL is included) and `cache/conversation_metadata.json` (titles), both mounted read-only.
 
-Items 1, 3 and 5 are undocumented Claude Code and Codex internals. If either changes its format, some values may go blank; the board is written to keep running anyway.
+Items 1, 3, 5 and 6 are undocumented Claude Code, Codex and agy internals. If either changes its format, some values may go blank; the board is written to keep running anyway.
 
 ## Files
 
@@ -143,6 +145,7 @@ Items 1, 3 and 5 are undocumented Claude Code and Codex internals. If either cha
 | `server.py` | HTTP server, session data, access key |
 | `transcript.py` | Reads the end of each transcript |
 | `codex.py` | Reads Codex rollout files (optional) |
+| `agy.py` | Reads agy conversation files (optional) |
 | `tokens.py` | Token counts per session and per day |
 | `summarizer.py` | One-line summaries with the Claude API (optional) |
 | `push.py` | Push notifications (optional) |

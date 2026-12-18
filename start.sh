@@ -46,6 +46,11 @@ fi
 # Codex threads are shown when Codex is installed; otherwise an empty folder takes the place of ~/.codex
 if [ -d "$CCB_HOME/.codex" ]; then CCB_CODEX="$CCB_HOME/.codex"; else CCB_CODEX="$CCB_HOME/.cache/cc-board/no-codex"; mkdir -p "$CCB_CODEX"; fi
 export CCB_CODEX
+# The same for the Antigravity CLI (agy)
+A="$CCB_HOME/.gemini/antigravity-cli"
+if [ -d "$A/conversations" ]; then CCB_AGY_CONV="$A/conversations"; CCB_AGY_CACHE="$A/cache"; mkdir -p "$CCB_AGY_CACHE"
+else CCB_AGY_CONV="$CCB_HOME/.cache/cc-board/no-agy"; CCB_AGY_CACHE="$CCB_AGY_CONV"; mkdir -p "$CCB_AGY_CONV"; fi
+export CCB_AGY_CONV CCB_AGY_CACHE
 [ -s "$CCB_HOME/.config/anthropic/api_key" ] || echo "Summaries off: no $CCB_HOME/.config/anthropic/api_key (optional)."
 
 docker compose up -d --build --force-recreate
