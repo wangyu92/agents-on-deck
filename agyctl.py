@@ -95,10 +95,22 @@ def ended():
     return out
 
 
+def _is_daemon(pid):
+    """True for the `agy remote-control serve` daemon, which serves the agy web and phone app."""
+    try:
+        with open("/proc/%s/cmdline" % pid, "rb") as fh:
+            argv = fh.read().split(b"\0")
+    except OSError:
+        return False
+    return bool(argv) and os.path.basename(argv[0]) == b"agy" and b"remote-control" in argv and b"serve" in argv
+
+
 def _open_elsewhere(cid):
     """True if another process has the conversation open. An agy TUI keeps the .db and presence/<id>.lock open for
-    as long as it shows that conversation, even when idle (checked on agy 1.6.0)."""
-    targets = ("/conversations/" + cid + ".db", "/presence/" + cid + ".lock")
+    as long as it shows that conversation, even when idle (checked on agy 1.6.0). The remote-control daemon keeps only
+    the presence lock of a conversation opened on the web (and may keep it after the page is closed), so its lock alone
+    does not count (its .db does)."""
+    db, lock = "/conversations/" + cid + ".db", "/presence/" + cid + ".lock"
     for p in os.listdir("/proc"):
         if not p.isdigit():
             continue
@@ -106,13 +118,63 @@ def _open_elsewhere(cid):
             fds = os.listdir("/proc/%s/fd" % p)
         except OSError:
             continue
+        daemon = None
         for fd in fds:
             try:
-                if os.readlink("/proc/%s/fd/%s" % (p, fd)).endswith(targets):
-                    return True
+                t = os.readlink("/proc/%s/fd/%s" % (p, fd))
             except OSError:
-                pass
+                continue
+            if t.endswith(db):
+                return True
+            if t.endswith(lock):
+                if daemon is None:
+                    daemon = _is_daemon(p)
+                if not daemon:
+                    return True
     return False
+
+
+_REMOTE = [0.0, None]
+_REMOTE_RE = re.compile(rb"\[remote-control-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-v\d+)\]")
+
+
+def remote_instance():
+    """The instance id of the running remote-control daemon, for links of the form
+    https://antigravity.google.com/r/<id>?p=c%2F<conversation>, or None. Read from the log the daemon writes (its
+    log lines carry [remote-control-<id>]); checked once a minute."""
+    now = time.time()
+    if now - _REMOTE[0] < 60:
+        return _REMOTE[1]
+    found = None
+    for p in os.listdir("/proc"):
+        if not p.isdigit() or not _is_daemon(p):
+            continue
+        logs = []
+        try:
+            for fd in os.listdir("/proc/%s/fd" % p):
+                try:
+                    t = os.readlink("/proc/%s/fd/%s" % (p, fd))
+                except OSError:
+                    continue
+                if re.search(r"/log/cli-[0-9_]+\.log$", t) and t not in dict(logs):
+                    logs.append((t, "/proc/%s/fd/%s" % (p, fd)))  # opened through /proc: the path may differ here
+        except OSError:
+            continue
+        for _, path in sorted(logs, reverse=True):  # the newest log first
+            try:
+                with open(path, "rb") as fh:
+                    fh.seek(0, 2)
+                    fh.seek(max(0, fh.tell() - (4 << 20)))
+                    ids = _REMOTE_RE.findall(fh.read())
+            except OSError:
+                continue
+            if ids:
+                found = ids[-1].decode()
+                break
+        if found:
+            break
+    _REMOTE[:] = [now, found]
+    return found
 
 
 def _run(runner, cwd, text, conv=None, model=None):

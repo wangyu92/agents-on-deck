@@ -394,6 +394,13 @@ _OTHER = [0.0, []]
 _OTHER_LOCK = threading.Lock()
 
 
+def _agy_remote():
+    try:
+        return agyctl.remote_instance()
+    except Exception:
+        return None
+
+
 def _codex():
     """Recent Codex and agy threads ({"id", "path", "info", "agent"}), shared for two seconds.
     Empty for an agent that is not installed."""
@@ -1628,7 +1635,7 @@ def snapshot():
         ui_ver = int(os.path.getmtime(os.path.join(HERE, "index.html")))
     except OSError:
         ui_ver = None
-    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _other_limits(), "agentModels": agent_models(), "newChat": [a for a, ok in (("codex", codexctl.available()), ("agy", os.path.isdir(agy.CONV))) if ok], "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
+    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _other_limits(), "agentModels": agent_models(), "agyRemote": _agy_remote(), "newChat": [a for a, ok in (("codex", codexctl.available()), ("agy", os.path.isdir(agy.CONV))) if ok], "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
 
 
 _SNAP_LOCK = threading.Lock()
