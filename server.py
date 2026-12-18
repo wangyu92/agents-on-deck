@@ -14,6 +14,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # find sibling m
 import transcript  # noqa: E402
 import codex  # noqa: E402
 import agy  # noqa: E402
+import agyctl  # noqa: E402
+import codexctl  # noqa: E402
 
 import tokens  # noqa: E402
 TOK = tokens.Tokens(os.path.join(os.path.expanduser("~"), ".cache", "cc-board", "tokens.state"))
@@ -76,7 +78,8 @@ POLL_SEC = max(1, _num("CCB_POLL_SEC", 3))    # screen refresh interval
 PUSH_DONE_MIN = _num("CCB_PUSH_DONE_MIN", 1)  # notify about a finished turn only if it took at least this long
 AGENT_STALE_MIN = _num("CCB_AGENT_STALE_MIN", 30)  # a subagent with no activity this long counts as finished
 DONE_MS = DONE_MIN * 60 * 1000
-CONFIG = json.dumps({"doneMin": DONE_MIN, "oldHours": OLD_HOURS, "remindMin": REMIND_MIN, "pollSec": POLL_SEC})
+NEW_CWD = os.environ.get("CCB_NEW_CWD", "").strip() or HOME  # where new Codex and agy chats from the board work
+CONFIG = json.dumps({"newDir": os.path.basename(NEW_CWD.rstrip("/")) or NEW_CWD, "send": os.environ.get("CCB_SEND", "off").strip().lower() != "off", "doneMin": DONE_MIN, "oldHours": OLD_HOURS, "remindMin": REMIND_MIN, "pollSec": POLL_SEC})
 PORT = int(os.environ.get("CCB_PORT", "8791"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = {
@@ -399,7 +402,13 @@ def _codex():
             out = []
             for name, mod in OTHERS.items():
                 try:
-                    out += [dict(t, agent=name) for t in mod.threads(OLD_HOURS)]
+                    ts = mod.threads(OLD_HOURS)
+                    if mod is agy:  # a job the board started is working, whatever the file shows yet
+                        run = agyctl.running_ids()
+                        for t in ts:
+                            if t["id"] in run and t["info"]["status"] != "busy":
+                                t["info"] = dict(t["info"], status="busy", turnStartedAt=t["info"].get("turnStartedAt") or agy._iso(t["info"]["lastWriteAt"] // 1000))
+                    out += [dict(t, agent=name) for t in ts]
                 except Exception as e:  # keep the board working if their file format changes
                     print(name + ":", repr(e)[:200], flush=True)
             _OTHER[:] = [time.time(), out]
@@ -938,6 +947,71 @@ def rename(sid, name):
     return 409, "norename"
 
 
+# Chats with Codex and agy: new ones, messages to existing ones, and stopping a turn. Codex is driven through its
+# app-server daemon (codexctl.py), agy through a job run on the host (agyctl.py). Progress shows up through their files.
+OTHER_MAX = 100000
+
+
+def _host_runner(cwd, cmd):
+    tmux, _ = _side_runner(None)
+    if not tmux:
+        raise agyctl.AgyError("notmux")
+    tmux("run-shell", "-b", "-c", cwd if os.path.isdir(cwd) else HOME, cmd)
+
+
+def _clean_text(text):
+    text = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(c for c in text if c in "\n\t" or c.isprintable() or c in "\u200d\ufe0f").strip()
+
+
+def other_send(sid, text, pics):
+    """A message to a Codex or agy chat, or a new chat for sid "new:codex" / "new:agy".
+    Returns (status, body); a new chat answers {"id": new id}."""
+    text = _clean_text(text)
+    if pics:
+        return 400, "nopics"
+    if not 0 < len(text) <= OTHER_MAX:
+        return 400, "length"
+    try:
+        if sid == "new:codex":
+            return 200, json.dumps({"id": codexctl.start(text, NEW_CWD)})
+        if sid == "new:agy":
+            return 200, json.dumps({"id": agyctl.start(_host_runner, text, NEW_CWD)})
+        mod, _ = _other(sid)
+        if mod is codex:
+            codexctl.send(sid, text)
+        elif mod is agy:
+            agyctl.send(_host_runner, sid, text, agy.cwd_of(sid) or NEW_CWD)
+        else:
+            return 404, "gone"
+    except (codexctl.CodexError, agyctl.AgyError) as e:
+        print("send %s:" % sid[:12], repr(e)[:200], flush=True)
+        return 409, str(e)[:160] or "fail"
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+        print("send %s:" % sid[:12], repr(e)[:200], flush=True)
+        return 500, "fail"
+    with _OTHER_LOCK:
+        _OTHER[0] = 0  # read their files again at the next poll
+    return 200, "sent"
+
+
+def other_stop(sid):
+    mod, _ = _other(sid)
+    try:
+        if mod is codex:
+            codexctl.stop(sid)
+        elif mod is agy:
+            agyctl.stop(sid)
+        else:
+            return 404, "gone"
+    except (codexctl.CodexError, OSError) as e:
+        print("stop %s:" % sid[:12], repr(e)[:200], flush=True)
+        return 409, str(e)[:160] or "fail"
+    with _OTHER_LOCK:
+        _OTHER[0] = 0
+    return 200, "{}"
+
+
 def stop_turn(sid, take):
     """Press Escape in a working session. Returns (status, code word), or (200, JSON {"back": text}).
     Stopped before Claude answered, Claude Code puts the prompt back in its input box, where it would be glued to the
@@ -1459,7 +1533,7 @@ def snapshot():
         ui_ver = int(os.path.getmtime(os.path.join(HERE, "index.html")))
     except OSError:
         ui_ver = None
-    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _other_limits(), "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
+    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _other_limits(), "newChat": [a for a, ok in (("codex", codexctl.available()), ("agy", os.path.isdir(agy.CONV))) if ok], "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
 
 
 _SNAP_LOCK = threading.Lock()
@@ -1583,6 +1657,9 @@ class H(BaseHTTPRequestHandler):
                 code, msg = send_key(str(req["id"]), str(req["key"]))
                 return self._send(code, msg, "text/plain")
             if path == "/api/stop":
+                if _other(str(req["id"]))[0]:
+                    code, msg = other_stop(str(req["id"]))
+                    return self._send(code, msg, "text/plain; charset=utf-8")
                 code, msg = stop_turn(str(req["id"]), req.get("take") is True)
                 return self._send(code, msg, "text/plain; charset=utf-8")
             if path == "/api/cancel":
@@ -1603,6 +1680,9 @@ class H(BaseHTTPRequestHandler):
             sid, text, pics = str(req["id"]), str(req["text"]), [str(p) for p in req.get("pics") or []]
         except (ValueError, KeyError, TypeError, OSError):
             return self._send(400, "bad json", "text/plain")
+        if sid.startswith("new:") or _other(sid)[0]:
+            code, msg = other_send(sid, text, pics)
+            return self._send(code, msg, "text/plain; charset=utf-8")
         code, msg = send_text(sid, text, pics)
         self._send(code, msg, "text/plain")
 
@@ -1694,6 +1774,8 @@ class H(BaseHTTPRequestHandler):
             from urllib.parse import parse_qs
             q = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
             sid = q.get("id", [""])[0]
+            if _SID.match(sid) and sid not in _live_ids() and sid in agyctl.running_ids():  # an agy chat just started: no file to show yet
+                return self._send(200, json.dumps({"messages": [], "more": False, "sig": "0", "canSend": self._can_send(), "queued": [], "screen": None}), "application/json; charset=utf-8")
             if not _SID.match(sid) or sid not in _live_ids():
                 return self._send(404, "session not found", "text/plain")
             n = q.get("n", ["40"])[0]
@@ -1703,7 +1785,7 @@ class H(BaseHTTPRequestHandler):
                 ms = d["messages"]
                 sig = "%d-%s-%s-%s-%d" % (len(ms), ms[0]["k"] if ms else "", ms[-1]["k"] if ms else "", ms[-1].get("n", "") if ms else "", d["more"])
                 d = {"same": True} if q.get("sig", [""])[0] == sig else d
-                return self._send(200, json.dumps({**d, "sig": sig, "canSend": False, "queued": [], "screen": None}, ensure_ascii=False), "application/json; charset=utf-8")
+                return self._send(200, json.dumps({**d, "sig": sig, "canSend": self._can_send(), "queued": [], "screen": None}, ensure_ascii=False), "application/json; charset=utf-8")
             jp = _find_jsonl(sid)  # None until the first message of a new session
             d = transcript.conversation(jp, min(1000, max(1, int(n))) if n.isdecimal() else 40) if jp else {"messages": [], "more": False}
             ms = d["messages"]
@@ -1747,4 +1829,8 @@ if __name__ == "__main__":
     threading.Thread(target=_load_push, daemon=True).start()
     threading.Thread(target=_prewarm_flows, daemon=True).start()
     threading.Thread(target=_clean_pictures, daemon=True).start()
+    try:
+        agyctl.install(os.path.join(HERE, "agy_job.py"))
+    except OSError as e:
+        print("agy helper:", repr(e)[:200], flush=True)
     srv.serve_forever()

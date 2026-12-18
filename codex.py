@@ -208,9 +208,13 @@ def _files():
     """Every rollout with its modification time. The folder list is read again once a minute."""
     if time.time() - _LIST["at"] > 60:
         _LIST["files"] = glob.glob(os.path.join(SESS, "*", "*", "*", "rollout-*.jsonl"))
+        _LIST["days"] = sorted(glob.glob(os.path.join(SESS, "*", "*", "*")))[-2:]
         _LIST["at"] = time.time()
+    files = set(_LIST["files"])
+    for d in _LIST.get("days") or []:  # new threads appear at once: the newest day folders are listed on every call
+        files.update(glob.glob(os.path.join(d, "rollout-*.jsonl")))
     out = []
-    for f in _LIST["files"]:
+    for f in files:
         try:
             out.append((f, os.path.getmtime(f)))
         except OSError:

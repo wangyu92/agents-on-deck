@@ -176,12 +176,14 @@ def _parse(cid):
             return None
         if how != 1 and not (src and src[0] == WEB_SOURCE):  # not known yet: look again when the file changes
             return None
+        ws = _text(_get(meta[0], 1, 1)) if meta and meta[0] else None  # the workspace, as a file:// URI
         rows = db.execute("select idx, step_type, status, step_payload from steps order by idx").fetchall()
         model = _model(db)
     finally:
         _drop(db, dst)
     st = {"items": [], "turns": [], "prompt": None, "text": None, "textAt": None, "replyAt": None, "turnAt": None,
-          "lastTurnSec": None, "model": model, "busy": False, "tool": None, "error": None, "cwd": None}
+          "lastTurnSec": None, "model": model, "busy": False, "tool": None, "error": None,
+          "cwd": _unquote(ws[7:]) if ws and ws.startswith("file://") else None}
     last = None
     for idx, typ, status, p in rows:
         p = p or b""
@@ -315,6 +317,17 @@ def threads(hours):
         for cid in [c for c in _ST if c not in seen]:
             del _ST[cid]
     return out
+
+
+def _unquote(path):
+    from urllib.parse import unquote
+    return unquote(path)
+
+
+def cwd_of(cid):
+    """The folder the conversation works in, or None."""
+    st = _cached(cid)
+    return st.get("cwd") if st else None
 
 
 def _cached(cid):

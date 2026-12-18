@@ -18,6 +18,7 @@ services:
       CCB_PORT: ${CCB_PORT:-8791}
       CCB_AUTH: ${CCB_AUTH:-always}
       CCB_SEND: ${CCB_SEND:-off}
+      CCB_NEW_CWD: ${CCB_NEW_CWD:-}
       CCB_LANG: ${CCB_LANG:-en}
       CCB_SUMMARY_MODEL: ${CCB_SUMMARY_MODEL:-}
       CCB_DONE_MIN: ${CCB_DONE_MIN:-120}

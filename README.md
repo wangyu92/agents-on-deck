@@ -63,6 +63,7 @@ The container uses `restart: unless-stopped`, so it comes back after a reboot. R
 | `CCB_POLL_SEC` | `3` | Seconds between screen refreshes |
 | `CCB_PUSH_DONE_MIN` | `1` | Notify about a finished turn only if it took at least this many minutes (`0` = always) |
 | `CCB_PUSH_CONTACT` | placeholder | Contact address (`mailto:` or `https:`) that push services see |
+| `CCB_NEW_CWD` | your home folder | Folder new Codex and agy chats from the board work in |
 | `CCB_AGENT_STALE_MIN` | `30` | Minutes without activity after which a subagent counts as finished |
 
 ## Access key and remote viewing
@@ -101,6 +102,9 @@ Set `CCB_SEND` in `.env` and run `./start.sh`. The Messages view then has a box 
 - Model and effort: the button at the top of the chat (for example "Opus 5.5 · medium") changes them for that session only; the default for new sessions stays. It works the `/model` and `/effort` dialogs in the terminal, and stops if that terminal has unsent text.
 - Media: pictures, sound, video and files that Claude sent (SendUserFile), and pictures sent to the session, appear in the Messages view. Pictures open large; sound and video play in place. The server hands out only files sent in the conversation, at signed addresses that expire after one to two days. HTML opens in a sandbox, apart from the board. Pictures Claude only read while working are not shown, and deleted files keep just their name.
 - Side chat: the `Side` tab of the Messages view asks about the conversation without interrupting it. Through the session's tmux the server runs `claude -p --resume <session> --fork-session --no-session-persistence` on the host, so Claude Code answers in a copy of the conversation with the same model (subscription usage). Only Read, Grep and Glob are available and nothing reaches the session. Follow-up questions carry the earlier questions and answers; the chat is kept in `~/.cache/cc-board/side/` for 7 days. `Use in the message box` under an answer takes it to the main conversation. It does not share history with the terminal's `/btw` or the Claude app's side chat.
+- Codex and agy: with sending on, their tabs have a `New chat` button, and their chats get a message box and a Stop button (text only: no pictures, slash commands, model menu or side chat). New chats work in `CCB_NEW_CWD` (default: your home folder) with the agent's own default model and permissions.
+  - Codex: the server talks to the Codex app-server daemon that the ChatGPT app's remote control uses (`codex app-server --managed-daemon`), through its socket. Chats started here also appear in the ChatGPT app. A message sent while Codex works joins the running turn. Stop interrupts the turn; a command Codex already started may run to its end.
+  - agy: each message runs `agy acp` on the host through tmux (`agy_job.py`, copied to `~/.cache/cc-board/agy/`), at most 3 at a time; a new chat takes a few seconds to appear. agy has no lock per conversation, so a conversation that is open elsewhere (the TUI, the web) is refused: two writers would overwrite each other's steps. Stop cancels the turn and the commands it started.
 - Replies: select text in the Messages view and press `Reply` below it. A reply box opens right below the quoted text. Collect several and send them together with your message. They are sent in the form the Claude app uses (`<!-- reply N -->` and `> ` quotes).
 - Pictures and files: use the `+` button (on Android it opens a menu: camera, photos, files), paste, or drop them on the chat (up to 6 per message). The browser shrinks pictures to 2000 px JPEG; other files go up unchanged, up to 50 MB each. The server saves them in `~/.cache/cc-board/uploads` and deletes them after 7 days. The message carries the file paths and Claude opens them with its Read tool, so a session that is not in bypass mode may ask for permission to read that folder.
 
@@ -146,6 +150,8 @@ Items 1, 3, 5 and 6 are undocumented Claude Code, Codex and agy internals. If ei
 | `transcript.py` | Reads the end of each transcript |
 | `codex.py` | Reads Codex rollout files (optional) |
 | `agy.py` | Reads agy conversation files (optional) |
+| `codexctl.py` | Starts, continues and stops Codex chats through its app-server daemon |
+| `agyctl.py`, `agy_job.py` | Start, continue and stop agy chats (the job runs on the host) |
 | `tokens.py` | Token counts per session and per day |
 | `summarizer.py` | One-line summaries with the Claude API (optional) |
 | `push.py` | Push notifications (optional) |
