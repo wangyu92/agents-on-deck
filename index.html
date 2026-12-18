@@ -558,6 +558,27 @@ const OPEN_APP = (function () {
   if (o === "app" || o === "web") return o === "app";
   return /^Win/.test(navigator.platform) || (/Mac/.test(navigator.platform) && !(navigator.maxTouchPoints > 1));
 })();
+// Links out of the board open in the device's own browser. In a home screen app a link opens in a browser sheet
+// inside the app (iOS) or a Custom Tab (Android), where the other site's sign-in and app links do not work.
+// claude.ai is left alone: the Claude app takes those links over.
+const STANDALONE = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
+const ANDROID = /Android/.test(navigator.userAgent);
+function outUrl(href) {
+  let u; try { u = new URL(href, location.href); } catch (e) { return null; }
+  if (!STANDALONE || !/^https?:$/.test(u.protocol) || u.origin === location.origin || /(^|\.)claude\.ai$/.test(u.hostname)) return null;
+  if (IOS) return "x-safari-" + u.href;
+  if (ANDROID) return "intent://" + u.href.replace(/^https?:\/\//, "") + "#Intent;scheme=" + u.protocol.slice(0, -1) + ";action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=" + encodeURIComponent(u.href) + ";end";
+  return null;
+}
+document.addEventListener("click", e => {
+  const a = e.target.closest && e.target.closest("a[href]");
+  if (!a || e.defaultPrevented) return;
+  const o = outUrl(a.href);
+  if (!o) return;
+  e.preventDefault(); e.stopPropagation();
+  location.href = o;
+}, true);
 // Where a session can be taken over: Claude through its remote session, agy through the remote-control daemon's web
 let agyRemote = null;
 const linkName = s => s.agent === "agy" ? (agyRemote ? "agy" : "") : s.agent ? "" : s.bridge ? "Claude" : "";
@@ -970,7 +991,7 @@ function openChat(id) {
   const ln = s ? linkName(s) : "";
   ob.style.display = ln ? "" : "none";
   if (ln) { ob.textContent = ""; ob.append(el("span", "lg", T.openIn(ln)), el("span", "sm", ln)); }
-  ob.onclick = () => { const a = link(s, document.createElement("a")); if (a.target) window.open(a.href, "_blank", "noopener"); else location.href = a.href; };
+  ob.onclick = () => { const a = link(s, document.createElement("a")), o = outUrl(a.href); if (o) location.href = o; else if (a.target) window.open(a.href, "_blank", "noopener"); else location.href = a.href; };
   document.getElementById("chat").classList.add("on");
   document.getElementById("chatBack").classList.add("on");
   chatState(Date.now());
