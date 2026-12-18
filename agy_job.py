@@ -2,8 +2,8 @@
 
     python3 -I agy_job.py <jobdir>
 
-<jobdir> holds what the board wrote: "prompt" (the message), "cwd", and "conv" (a conversation id to continue; absent for
-a new conversation). This script starts `agy acp` (Agent Client Protocol, JSON-RPC lines on stdin and stdout), opens or
+<jobdir> holds what the board wrote: "prompt" (the message), "cwd", "conv" (a conversation id to continue; absent for
+a new conversation), "model" and "images" (picture paths, one a line). This script starts `agy acp` (Agent Client Protocol, JSON-RPC lines on stdin and stdout), opens or
 resumes the session, sends the prompt and waits for the turn to end. It writes:
     pid    its own pid, so the board can stop the turn with SIGTERM
     id     the conversation id, as soon as it is known (a new session takes about 3 s)
@@ -11,7 +11,7 @@ resumes the session, sends the prompt and waits for the turn to end. It writes:
 Progress is read by the board from agy's own conversation files. SIGTERM sends session/cancel, which also ends the tools
 agy started. Standard library only: it runs with whatever python3 the host has.
 """
-import json, os, shutil, signal, subprocess, sys, threading
+import base64, json, os, shutil, signal, subprocess, sys, threading
 
 job = sys.argv[1]
 
@@ -33,6 +33,7 @@ def get(name):
 
 put("pid", str(os.getpid()))
 prompt, conv, model = get("prompt") or "", (get("conv") or "").strip(), (get("model") or "").strip()
+images = [x for x in (get("images") or "").split("\n") if x.strip()]  # pictures from the board, as paths on this host
 cwd = (get("cwd") or "").strip()
 if not os.path.isdir(cwd):  # a workspace that was deleted since: work in the home folder rather than fail
     cwd = os.path.expanduser("~")
@@ -141,7 +142,11 @@ try:
         call("session/set_model", {"sessionId": sid[0], "modelId": model}, OPEN_WAIT)
     if terms[0]:
         raise RuntimeError("stopped")
-    r = call("session/prompt", {"sessionId": sid[0], "prompt": [{"type": "text", "text": prompt}]})
+    blocks = [{"type": "text", "text": prompt}]
+    for path in images:  # ACP image blocks; agy announces promptCapabilities.image
+        with open(path, "rb") as fh:
+            blocks.append({"type": "image", "mimeType": "image/png" if path.lower().endswith(".png") else "image/jpeg", "data": base64.b64encode(fh.read()).decode()})
+    r = call("session/prompt", {"sessionId": sid[0], "prompt": blocks})
     out["stopReason"] = r.get("stopReason")
     try:
         call("session/close", {"sessionId": sid[0]}, 30)

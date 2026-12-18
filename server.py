@@ -997,6 +997,20 @@ def rename(sid, name):
     name = " ".join("".join(c if c.isprintable() or c in "\u200d\ufe0f" else " " for c in str(name)).split())
     if not 0 < len(name) <= NAME_MAX:
         return 400, "badname"
+    mod, _ = _other(sid)
+    if mod is codex:  # Codex keeps a name per thread; agy has no way to set one from outside
+        try:
+            codexctl.rename(sid, name)
+        except codexctl.CodexError as e:
+            return 409, str(e)[:160] or "fail"
+        except Exception as e:  # noqa: BLE001 - always answer the page
+            print("rename %s:" % sid[:12], repr(e)[:200], flush=True)
+            return 500, "fail"
+        with _OTHER_LOCK:
+            _OTHER[0] = 0
+        return 200, name
+    if mod is agy:
+        return 409, "norename"
     d, tmux, pane = _pane(sid)
     if not d:
         return 404, "gone"
@@ -1059,25 +1073,30 @@ def other_send(sid, text, pics, model=None, effort=None):
     """A message to a Codex or agy chat, or a new chat for sid "new:codex" / "new:agy".
     Returns (status, body); a new chat answers {"id": new id}."""
     text = _clean_text(text)
-    if pics:
-        return 400, "nopics"
-    if not 0 < len(text) <= OTHER_MAX:
+    if not (text or pics) or len(text) > OTHER_MAX or len(pics) > PICS_MAX:
         return 400, "length"
+    paths = [_picture_path(p) for p in pics]
+    if None in paths:
+        return 400, "nopic"
+    # every upload is named in the text by its path, as for Claude (the agent can open a file, and the readers show the
+    # pictures from these lines); pictures also go in as images
+    text = "\n".join(([text] if text else []) + [(transcript.FILE_LINE if _is_file(n) else transcript.PIC_LINE) + p for n, p in zip(pics, paths)])
+    images = [p for n, p in zip(pics, paths) if not _is_file(n)]
     try:
         agent = sid[4:] if sid.startswith("new:") else {codex: "codex", agy: "agy"}.get(_other(sid)[0])
         m, e = _pick(agent, model, effort) if agent else ("", None)
         if sid == "new:codex":
-            return 200, json.dumps({"id": codexctl.start(text, NEW_CWD, model=m, effort=e)})
+            return 200, json.dumps({"id": codexctl.start(text, NEW_CWD, model=m, effort=e, images=images)})
         if sid == "new:agy":
-            return 200, json.dumps({"id": agyctl.start(_host_runner, text, NEW_CWD, model=m)})
+            return 200, json.dumps({"id": agyctl.start(_host_runner, text, NEW_CWD, model=m, images=images)})
         mod, _ = _other(sid)
         if mod is codex:
-            codexctl.send(sid, text, model=m, effort=e)
+            codexctl.send(sid, text, model=m, effort=e, images=images)
         elif mod is agy:
             if not m:  # agy resumes a conversation with its default model: keep the one it last used
                 name = (agy._cached(sid) or {}).get("model")
                 m = next((mm["efforts"][e] for mm in agent_models().get("agy") or [] for n, e in mm["names"].items() if n == name), "")
-            agyctl.send(_host_runner, sid, text, agy.cwd_of(sid) or NEW_CWD, model=m)
+            agyctl.send(_host_runner, sid, text, agy.cwd_of(sid) or NEW_CWD, model=m, images=images)
         else:
             return 404, "gone"
     except (codexctl.CodexError, agyctl.AgyError) as e:
@@ -1539,15 +1558,45 @@ def _interrupted(jp):
         return False
 
 
+def _watch_other(seen, now, first=False):
+    """Codex and agy turns that finished since the last look: [(info, id, seconds)]. seen: id -> start of its turn.
+    Not a stopped turn, and not one that only counts as ended because its file has been quiet for long."""
+    out = []
+    for t in _codex():
+        info, tid = t["info"], t["id"]
+        if info.get("status") == "busy":
+            seen[tid] = seen.get(tid) or now
+            continue
+        start = seen.pop(tid, None)
+        if not start or first or info.get("error") == "stopped":
+            continue
+        if now - (info.get("lastWriteAt") or 0) / 1000 > 120:  # nothing written lately: an old turn given up on
+            continue
+        if now - start >= PUSH_DONE_MIN * 60:
+            out.append((info, tid, now - start))
+    return out
+
+
+def _push_other(info, tid, took, lang):
+    t = PUSH_TEXT[lang]
+    head = t["done"] % (t["min"] % round(took / 60) if took >= 60 else t["sec"] % took)
+    more = info.get("error") if info.get("error") else info.get("lastText")
+    return {"title": info.get("name") or tid[:8], "body": head + ("\n" + _clip(more, 140) if more else ""), "id": tid}
+
+
 def _watch():
-    seen = {}
+    seen, other = {}, {}
     _watch_step(seen, time.time(), True)
+    _watch_other(other, time.time(), True)
     while True:
         time.sleep(2)
         try:
             for kind, d, took, jp in _watch_step(seen, time.time()):
                 if PUSH.devices and not (kind in ("done", "shell") and _interrupted(jp)):
                     PUSH.notify(lambda lang: _push_message(kind, d, took, jp, lang))
+            for info, tid, took in _watch_other(other, time.time()):  # Codex and agy: a finished turn
+                if PUSH.devices:
+                    PUSH.notify(lambda lang: _push_other(info, tid, took, lang))
         except Exception as e:
             print("watch:", repr(e)[:200], flush=True)
 

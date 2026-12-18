@@ -7,6 +7,8 @@ Read only: nothing here writes.
 """
 import calendar, glob, json, os, re, threading, time
 
+import transcript
+
 ROOT = os.path.join(os.path.expanduser("~"), ".codex")
 SESS = os.path.join(ROOT, "sessions")
 INDEX = os.path.join(ROOT, "session_index.jsonl")  # thread names: {"id", "thread_name", "updated_at"}
@@ -165,9 +167,10 @@ def _line(st, d):
         if it == "UserMessage":
             text = _text(item.get("content"))
             if text:
-                st["prompt"] = text
-                st["items"].append({"k": k, "role": "user", "text": text[:20000], "at": at})
-                st["turns"].append({"at": at, "prompt": text[:2500], "replies": [], "tools": 0, "notice": False})
+                body, pics = transcript.split_pics(text)  # pictures and files sent from the board
+                st["prompt"] = transcript.no_paths(text)
+                st["items"].append(dict({"k": k, "role": "user", "text": body[:20000], "at": at}, **({"pics": pics} if pics else {})))
+                st["turns"].append({"at": at, "prompt": st["prompt"][:2500], "replies": [], "tools": 0, "notice": False})
         elif it == "AgentMessage":
             text = _text(item.get("content"))
             if text:

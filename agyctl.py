@@ -177,7 +177,7 @@ def remote_instance():
     return found
 
 
-def _run(runner, cwd, text, conv=None, model=None):
+def _run(runner, cwd, text, conv=None, model=None, images=()):
     with _lock:
         js = jobs()
         if sum(j["running"] for j in js) >= MAX_JOBS:
@@ -188,7 +188,7 @@ def _run(runner, cwd, text, conv=None, model=None):
             raise AgyError("agyopen")
         d = os.path.join(JOBS, time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8])
         os.makedirs(d)
-        for name, value in (("prompt", text), ("cwd", cwd), ("conv", conv or ""), ("model", model or ""), ("started", str(time.time()))):
+        for name, value in (("prompt", text), ("cwd", cwd), ("conv", conv or ""), ("model", model or ""), ("images", "\n".join(images)), ("started", str(time.time()))):
             fd = os.open(os.path.join(d, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(value)
@@ -203,9 +203,9 @@ def _run(runner, cwd, text, conv=None, model=None):
     return d
 
 
-def start(runner, text, cwd, wait=40, model=None):
+def start(runner, text, cwd, wait=40, model=None, images=()):
     """A new conversation. Returns its id once agy has made it (about 3 s)."""
-    d = _run(runner, cwd, text, model=model)
+    d = _run(runner, cwd, text, model=model, images=images)
     end = time.time() + wait
     while time.time() < end:
         cid = _read(os.path.join(d, "id"))
@@ -224,10 +224,10 @@ def start(runner, text, cwd, wait=40, model=None):
     raise AgyError("agyslow")
 
 
-def send(runner, cid, text, cwd, model=None):
+def send(runner, cid, text, cwd, model=None, images=()):
     if not CONV_RE.match(cid):
         raise AgyError("gone")
-    _run(runner, cwd, text, cid, model)
+    _run(runner, cwd, text, cid, model, images)
 
 
 def stop(cid):

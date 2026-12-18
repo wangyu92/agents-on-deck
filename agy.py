@@ -13,6 +13,8 @@ They are told apart by field 25 of trajectory_metadata_blob (1 typed, 2 print mo
 """
 import glob, json, os, re, shutil, sqlite3, threading, time
 
+import transcript
+
 ROOT = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli")
 CONV = os.path.join(ROOT, "conversations")
 META = os.path.join(ROOT, "cache", "conversation_metadata.json")  # titles: conversations.<id>.summary.Title
@@ -193,9 +195,10 @@ def _parse(cid):
             text = _text(_get(p, 19, 2)) or ""
             text = text.strip()
             if text:
-                st["prompt"], st["turnAt"] = text, _iso(at)
-                st["items"].append({"k": k, "role": "user", "text": text[:20000], "at": _iso(at)})
-                st["turns"].append({"at": _iso(at), "prompt": text[:2500], "replies": [], "tools": 0, "notice": False})
+                body, pics = transcript.split_pics(text)  # pictures and files sent from the board
+                st["prompt"], st["turnAt"] = transcript.no_paths(text), _iso(at)
+                st["items"].append(dict({"k": k, "role": "user", "text": body[:20000], "at": _iso(at)}, **({"pics": pics} if pics else {})))
+                st["turns"].append({"at": _iso(at), "prompt": st["prompt"][:2500], "replies": [], "tools": 0, "notice": False})
         elif typ == REPLY:
             text = (_text(_get(p, 20, 1)) or "").strip()
             calls = _all(p, 20, 7)

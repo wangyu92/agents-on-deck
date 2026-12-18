@@ -293,7 +293,8 @@ html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out inf
 #chat.side :is(#chatPic, #addMenu, #chatShots, #chatReps, #chatCmds, #chatBar, #chatDlg, #chatQuote) { display:none !important; }
 #chat.side #chatForm { border-top:1px solid var(--line); padding-top:8px; }
 /* Codex and agy chats: text only, no pictures, slash commands, model menu, terminal dialogs or renaming */
-#chat.other :is(#chatPic, #addMenu, #chatShots, #chatCmds, #chatDlg, #chatRen) { display:none !important; }
+#chat.other :is(#chatCmds, #chatDlg) { display:none !important; }  /* Claude terminal commands and dialogs */
+#chat.other:not(.codex) #chatRen { display:none !important; } #chat.other:not(.codex) #chatName { cursor:auto; }  /* agy has no rename */
 #newChat { margin:0 0 14px; }
 #newChat button { font:inherit; font-size:14px; padding:9px 16px; border-radius:10px; border:1px solid var(--line); background:var(--card, transparent); color:var(--text); cursor:pointer; }
 .sidebar { display:flex; justify-content:center; gap:8px; margin:6px 0 10px; }
@@ -1085,6 +1086,7 @@ function openChat(id) {
   const s = lastSessions.find(x => x.id === id), cx = isNew(id) || otherIds.has(id) || !!s && !!s.agent;  // Codex and agy: no side chat
   saveDraft(); drawDialog(null); endRename(); optsOpen = false; stopSure = 0;  // first: the draft belongs to the mode it was typed in
   document.getElementById("chat").classList.toggle("other", cx);
+  document.getElementById("chat").classList.toggle("codex", !!s && s.agent === "codex");
   // The view the user last chose, except where it cannot be: a new chat has only messages, and Codex and agy have no side chat.
   // Such a chat does not change the choice, so the next Claude chat opens in it again
   const want = (isNew(id) || cx && prefMode === "side") ? "raw" : prefMode;
@@ -1310,8 +1312,8 @@ function endRename() {
 }
 renBtn.onclick = document.getElementById("chatName").onclick = () => {
   const s = lastSessions.find(x => x.id === chatId);
-  if (!s || s.agent || isOther(chatId) || !formOn || renaming) return;
-  renId = s.id; renIn.value = s.name; renIn.disabled = renOk.disabled = false; chatMsg.textContent = "";
+  if (!s || s.agent && s.agent !== "codex" || !formOn || renaming) return;  // Codex threads have names; agy cannot set one
+  renId = s.id; renIn.value = unnamed(s) ? "" : s.name; renIn.disabled = renOk.disabled = false; chatMsg.textContent = "";
   document.querySelector("#chat .chead").classList.add("ren");
   renIn.focus(); renIn.select();
 };
@@ -1454,7 +1456,7 @@ async function shrink(file) {
 }
 async function addPics(files) {
   const id = chatId;
-  if (!id || !formOn || sending || isOther(id)) return;  // Codex and agy take text only
+  if (!id || !formOn || sending) return;
   chatMsg.textContent = "";
   for (const f of files) {
     if ((shots[id] || []).length >= PIC_MAX) { if (id === chatId) chatMsg.textContent = T.picMax(PIC_MAX); break; }

@@ -183,8 +183,9 @@ def _held_elsewhere(tid):
     return False
 
 
-def _turn(tid, text, model, effort):
-    p = {"threadId": tid, "input": [{"type": "text", "text": text, "text_elements": []}]}
+def _turn(tid, text, model, effort, images=()):
+    # pictures go in as localImage items: the daemon runs on the host, where the board's upload folder has the same path
+    p = {"threadId": tid, "input": [{"type": "text", "text": text, "text_elements": []}] + [{"type": "localImage", "path": x} for x in images]}
     if model:  # from this turn on, the thread keeps them
         p["model"] = model
     if effort:
@@ -197,7 +198,7 @@ def models():
     return _with(lambda c: c.call("model/list", {}).get("data") or [])
 
 
-def start(text, cwd, name=None, model=None, effort=None):
+def start(text, cwd, name=None, model=None, effort=None, images=()):
     """A new thread with one message. Returns the thread id. Model and effort are the user's defaults unless given."""
     def go(c):
         t = c.call("thread/start", dict({"cwd": cwd, "approvalPolicy": "never"}, **({"model": model} if model else {})))["thread"]
@@ -207,7 +208,7 @@ def start(text, cwd, name=None, model=None, effort=None):
             except CodexError:
                 pass
         try:
-            c.call("turn/start", _turn(t["id"], text, model, effort))
+            c.call("turn/start", _turn(t["id"], text, model, effort, images))
         except (CodexError, OSError):
             try:  # no message went in: do not leave an empty thread behind
                 c.call("thread/delete", {"threadId": t["id"]})
@@ -218,14 +219,14 @@ def start(text, cwd, name=None, model=None, effort=None):
     return _with(go)
 
 
-def send(tid, text, model=None, effort=None):
+def send(tid, text, model=None, effort=None, images=()):
     """Send a message to a thread. While a turn runs, Codex adds it to that turn."""
     if _held_elsewhere(tid):
         raise CodexError("codexopen")
 
     def go(c):
         c.call("thread/resume", {"threadId": tid, "excludeTurns": True, "approvalPolicy": "never"})
-        c.call("turn/start", _turn(tid, text, model, effort))
+        c.call("turn/start", _turn(tid, text, model, effort, images))
     return _with(go)
 
 
@@ -255,3 +256,8 @@ def remote_enabled():
             return bool(json.load(fh).get("remoteControlEnabled")) and available()
     except (OSError, ValueError, AttributeError):
         return False
+
+
+def rename(tid, name):
+    """Set the thread's name, as the Codex app's rename does."""
+    return _with(lambda c: c.call("thread/name/set", {"threadId": tid, "name": name}))

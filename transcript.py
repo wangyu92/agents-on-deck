@@ -59,6 +59,16 @@ def _no_paths(text):
     return _PIC_LOOSE.sub(lambda m: _PIC_WORD[m[1]], text)
 
 
+def split_pics(text):
+    """(text without the upload lines, [upload names]) of a message sent from the board. Used by the Codex and agy readers."""
+    pics = _PIC.findall(text)
+    return (_PIC.sub("", text).strip() if pics else text), pics
+
+
+def no_paths(text):
+    return _no_paths(text)
+
+
 # Replies to selected parts of a message, as the Claude app and this board send them: the marker, "> " lines, the comment
 _REP_FLAT = re.compile(r"<!-- reply ?\d* --> > .*?(?<=[^\s>])  (?=[^\s>])")  # in "last-prompt" entries line breaks are spaces
 _REP_MARK = re.compile(r"^<!-- reply ?\d* -->[ \t]*\n((?:>.*(?:\n|$))+)", re.M)
