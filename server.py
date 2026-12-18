@@ -6,7 +6,7 @@ It merges three data sources.
 2. ~/.cache/cc-board/*.json   : copies of the statusline JSON (context %, cost, plan limits, model, effort)
 3. ~/.claude/projects/*/<id>.jsonl : end of the transcript (summary, last prompt, running tool, last reply)
 """
-import base64, glob, hmac, io, json, os, re, secrets, shutil, subprocess, sys, threading, time, unicodedata
+import base64, glob, hmac, io, json, os, re, secrets, shlex, shutil, subprocess, sys, threading, time, unicodedata, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import unquote
 
@@ -388,7 +388,7 @@ def _live_status():
     st = {}
     for f in glob.glob(os.path.join(SESS_DIR, "*.json")):
         d = _load(f)
-        if d and isinstance(d.get("pid"), int) and alive(d["pid"]):
+        if d and isinstance(d.get("pid"), int) and alive(d["pid"]) and d.get("sessionId") not in _SIDE_IDS:
             st[d.get("sessionId")] = d.get("status")
     return st
 
@@ -612,12 +612,16 @@ def _picture_path(name):
 
 
 def _clean_pictures():
-    """Delete pictures and files older than UP_DAYS, checked every hour."""
+    """Delete pictures, files and side chats older than UP_DAYS, checked every hour."""
     while True:
         try:
             for name in os.listdir(UP_DIR) if os.path.isdir(UP_DIR) else []:
                 path = os.path.join(UP_DIR, name)
                 if _PIC_NAME.fullmatch(name) and time.time() - os.path.getmtime(path) > UP_DAYS * 86400:
+                    os.remove(path)
+            for name in os.listdir(SIDE_DIR) if os.path.isdir(SIDE_DIR) else []:  # side chats after a week, files of answers left behind
+                path, age = os.path.join(SIDE_DIR, name), time.time() - os.path.getmtime(os.path.join(SIDE_DIR, name))
+                if age > (UP_DAYS * 86400 if name.endswith(".json") else SIDE_SECS * 2):
                     os.remove(path)
         except OSError as e:
             print("pictures:", repr(e)[:200], flush=True)
@@ -1019,6 +1023,192 @@ def send_text(sid, text, pics=()):
     return 200, "sent"
 
 
+# Side chat: questions about a session, answered beside it. Claude Code answers each one in a copy of the conversation
+# (claude -p --resume --fork-session, nothing saved), so the session itself is not touched and can keep working.
+# It runs on the host through a session's tmux server, since this container has no Claude Code. Read-only tools only.
+SIDE_DIR = os.path.join(SL_DIR, "side")  # a subfolder: the *.json files directly in SL_DIR are read as statusline data
+SIDE_MAX = 4000
+SIDE_KEEP = 40
+SIDE_HISTORY = 30000  # characters of earlier side questions and answers given with a new one
+SIDE_SECS = 300
+# Claude Code's own wording for /btw, with the tools it has here
+SIDE_NOTE = ("This is a side question from the user. You are a separate instance, answering beside the conversation above. "
+             "That conversation carries on by itself without this question or your answer, so do not continue its work: "
+             "the main agent is not interrupted and keeps working on its own.\n\n"
+             "- You can read and search files in the working folders with the file tools (Read, Grep, Glob). Nothing else runs here.\n"
+             "- Look only where the answer needs it, then answer directly and briefly.\n"
+             "- If the user asks for a change, say that it can be made from the main conversation.")
+SIDE_BUSY = ("\n\nThe main agent is working on the latest request right now. This copy of the conversation stops where its work "
+             "had got to, so the last turn may look unfinished; a closing line such as \"No response requested.\" there was added "
+             "by the copy and is not something the main agent said.")
+_side_lock = threading.Lock()
+_side_jobs = {}  # session id -> {"uuid", "at", "item"}
+_SIDE_IDS = set()  # session ids of the copies while they run, kept off the board
+
+
+def _side_file(sid):
+    return os.path.join(SIDE_DIR, sid + ".json")
+
+
+def _side_items(sid):
+    d = _load(_side_file(sid))
+    return d.get("items", []) if isinstance(d, dict) else []
+
+
+def _side_save(sid, items):
+    os.makedirs(SIDE_DIR, mode=0o700, exist_ok=True)
+    tmp = _side_file(sid) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"items": items[-SIDE_KEEP:]}, fh, ensure_ascii=False)
+    os.replace(tmp, _side_file(sid))
+
+
+def _side_runner(prefer):
+    """(function that runs tmux, host pid) of a live tmux server: the session's own, or any other."""
+    d, tmux, _ = _pane(prefer)
+    if tmux:
+        return tmux, d["pid"]
+    for x in map(_load, glob.glob(os.path.join(SESS_DIR, "*.json"))):
+        if x and x.get("sessionId") != prefer and isinstance(x.get("pid"), int) and x.get("tmux") and alive(x["pid"]):
+            _, tmux, _ = _pane(x.get("sessionId"))
+            if tmux:
+                return tmux, x["pid"]
+    return None, None
+
+
+def _side_model(sid):
+    """Model and effort of the session, from its statusline data. The 1M context variant is named as such."""
+    d = _load(os.path.join(SL_DIR, sid + ".json")) or {}
+    m = (d.get("model") or {}).get("id") if isinstance(d.get("model"), dict) else None
+    big = isinstance(d.get("context_window"), dict) and (d["context_window"].get("context_window_size") or 0) >= 1_000_000
+    eff = (d.get("effort") or {}).get("level") if isinstance(d.get("effort"), dict) else None
+    m = m if isinstance(m, str) and re.fullmatch(r"[A-Za-z0-9.\-]+", m) else None
+    return (m + "[1m]" if m and big and "[" not in m else m), (eff if eff in EFFORTS else None)
+
+
+def side_ask(sid, text):
+    text = "".join(c for c in str(text).replace("\r\n", "\n") if c in "\n\t" or c.isprintable()).strip()
+    if not 0 < len(text) <= SIDE_MAX:
+        return 400, "length"
+    d = _pane(sid)[0]
+    if not d:
+        return 404, "gone"
+    if not _find_jsonl(sid):
+        return 409, "sideempty"  # no conversation yet
+    with _side_lock:
+        if sid in _side_jobs:
+            return 409, "sidebusy"
+        tmux, pid = _side_runner(sid)
+        if not tmux:
+            return 409, "notmux"
+        items = [x for x in _side_items(sid) if x.get("a")]
+        past, n = [], 0
+        for x in reversed(items):  # the latest exchanges that fit
+            n += len(x["q"]) + len(x["a"])
+            if n > SIDE_HISTORY:
+                break
+            past.insert(0, "Side question: %s\n\nYour answer: %s" % (x["q"], x["a"]))
+        prompt = ("<system-reminder>" + SIDE_NOTE + (SIDE_BUSY if d.get("status") == "busy" else "") + ("\n\nEarlier side questions in this side chat, with your answers:\n\n" + "\n\n---\n\n".join(past) if past else "")
+                  + "</system-reminder>\n\nThe question:\n" + text)
+        job = str(uuid.uuid4())
+        base = os.path.join(SIDE_DIR, job)
+        os.makedirs(SIDE_DIR, mode=0o700, exist_ok=True)
+        with os.fdopen(os.open(base + ".in", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
+            fh.write(prompt)
+        model, effort = _side_model(sid)
+        exe = os.path.join(HOME, ".local", "bin", "claude")
+        exe = exe if _host_path(pid, exe) else "claude"
+        q = shlex.quote
+        cmd = " ".join([q(exe), "-p", "--resume", sid, "--fork-session", "--session-id", job, "--no-session-persistence",
+                        "--tools", "Read,Grep,Glob", "--strict-mcp-config", "--output-format", "json"] + (["--model", q(model)] if model else []) + (["--effort", effort] if effort else []))
+        cmd += " < %s > %s 2> %s; echo $? > %s" % (q(base + ".in"), q(base + ".tmp"), q(base + ".err"), q(base + ".code"))
+        item = {"q": text, "at": int(time.time() * 1000), "a": None}
+        try:
+            tmux("run-shell", "-b", "-c", d.get("cwd") or HOME, cmd)
+        except (subprocess.SubprocessError, OSError, ValueError) as e:
+            print("side:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
+            os.remove(base + ".in")
+            return 500, "tmux"
+        _SIDE_IDS.add(job)
+        _side_jobs[sid] = {"uuid": job, "at": time.time(), "item": item}
+        _side_save(sid, _side_items(sid) + [item])
+    threading.Thread(target=_side_wait, args=(sid, job, base), daemon=True).start()
+    return 200, "asked"
+
+
+def _side_kill(job):
+    for x in map(_load, glob.glob(os.path.join(SESS_DIR, "*.json"))):
+        if x and x.get("sessionId") == job and isinstance(x.get("pid"), int):
+            try:
+                os.kill(x["pid"], 15)
+            except OSError:
+                pass
+
+
+def _side_wait(sid, job, base):
+    """Wait for the answer, then store it with the question."""
+    end, a, err = time.time() + SIDE_SECS, None, None
+    while not os.path.exists(base + ".code"):
+        if time.time() > end or _side_jobs.get(sid, {}).get("uuid") != job:  # too slow, or stopped
+            _side_kill(job)
+            err = "timeout" if time.time() > end else "stopped"
+            for _ in range(20):  # let the shell finish writing before its files are removed
+                if os.path.exists(base + ".code"):
+                    break
+                time.sleep(0.25)
+            break
+        time.sleep(0.5)
+    if not err:
+        try:
+            with open(base + ".tmp", encoding="utf-8") as fh:
+                raw = fh.read()
+            out = json.loads(raw[raw.find("{"):]) if "{" in raw else {}
+            a = out.get("result") if isinstance(out.get("result"), str) and not out.get("is_error") else None
+            if not a:
+                with open(base + ".err", encoding="utf-8", errors="replace") as fh:
+                    err = (str(out.get("result") or "") or fh.read()).strip()[-300:] or "noanswer"
+        except (OSError, ValueError) as e:
+            err = "noanswer"
+            print("side:", repr(e)[:200], flush=True)
+    with _side_lock:
+        items = _side_items(sid)
+        for x in reversed(items):
+            if x.get("a") is None and not x.get("err"):
+                x["a"], x["err"] = (a, None) if a else (None, err)
+                break
+        _side_save(sid, items)
+        if _side_jobs.get(sid, {}).get("uuid") == job:
+            del _side_jobs[sid]
+    _SIDE_IDS.discard(job)
+    for ext in (".in", ".tmp", ".err", ".code"):
+        try:
+            os.remove(base + ext)
+        except OSError:
+            pass
+
+
+def side_stop(sid):
+    with _side_lock:
+        _side_jobs.pop(sid, None)  # the waiting thread notices, stops the copy and marks the question
+    return 200, "stopped"
+
+
+def side_clear(sid):
+    with _side_lock:
+        if sid in _side_jobs:
+            return 409, "sidebusy"
+        _side_save(sid, [])
+    return 200, "cleared"
+
+
+def side_view(sid):
+    items, running = _side_items(sid), sid in _side_jobs
+    for x in items:
+        if x.get("a") is None and not x.get("err") and not running:
+            x["err"] = "stopped"  # the server restarted while it ran
+    return {"items": items, "running": running}
+
+
 # Notifications. The same two moments as the sounds on the screen, but watched here, since the screen may be closed.
 PUSH_TEXT = {
     "en": {"permission prompt": "Needs approval", "input needed": "Needs an answer", "sandbox request": "Sandbox approval",
@@ -1041,6 +1231,8 @@ def _watch_step(seen, now, first=False):
         if not d or not isinstance(d.get("pid"), int) or not alive(d["pid"]):
             continue
         pid, sid, st, wait = d["pid"], d.get("sessionId") or "", d.get("status"), d.get("waitingFor")
+        if sid in _SIDE_IDS:
+            continue
         pids.add(pid)
         was = seen.setdefault(pid, {"busy": None, "work": None, "quiet": None, "ask": None})
         if not wait and st == "waiting":
@@ -1139,6 +1331,8 @@ def snapshot():
         if not isinstance(pid, int) or not alive(pid):
             continue
         sid = d.get("sessionId", "")
+        if sid in _SIDE_IDS:  # a side question being answered
+            continue
         s = {
             "id": sid,
             "pid": pid,  # stays the same when /clear gives the session a new id
@@ -1258,7 +1452,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename", "/api/cancel", "/api/push"):
+        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename", "/api/cancel", "/api/side", "/api/push"):
             return self._send(404, "not found", "text/plain")
         bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
         if bad:
@@ -1313,6 +1507,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(code, msg, "text/plain; charset=utf-8")
             if path == "/api/cancel":
                 code, msg = cancel_queued(str(req["id"]), str(req["q"]))
+                return self._send(code, msg, "text/plain; charset=utf-8")
+            if path == "/api/side":  # {"id", "text"} asks, {"id", "stop": true} stops the answer, {"id", "clear": true} starts over
+                sid = str(req["id"])
+                if not _SID.match(sid) or sid not in _live_ids():
+                    return self._send(404, "gone", "text/plain")
+                code, msg = side_stop(sid) if req.get("stop") is True else side_clear(sid) if req.get("clear") is True else side_ask(sid, str(req["text"]))
                 return self._send(code, msg, "text/plain; charset=utf-8")
             if path == "/api/rename":
                 code, msg = rename(str(req["id"]), str(req["name"]))
@@ -1404,6 +1604,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(bad[0], bad[1], "text/plain")
         if path == "/api/sessions":
             self._send(200, snapshot_json(), "application/json; charset=utf-8")
+        elif path == "/api/side":
+            from urllib.parse import parse_qs
+            sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]
+            if not _SID.match(sid) or sid not in _live_ids():
+                return self._send(404, "session not found", "text/plain")
+            self._send(200, json.dumps({**side_view(sid), "canSend": self._can_send()}, ensure_ascii=False), "application/json; charset=utf-8")
         elif path == "/api/chat":  # recent messages of one live session, for the chat view
             from urllib.parse import parse_qs
             q = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
