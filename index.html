@@ -209,9 +209,11 @@ html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out inf
 .msg.md ul, .msg.md ol { padding-left:20px; }
 .msg.md li { margin:2px 0; }
 .msg.md li > ul, .msg.md li > ol { margin:2px 0; } .msg.md li > :last-child { margin-bottom:0; }
-.msg.md code { font-family:ui-monospace, Menlo, monospace; font-size:12.5px; background:var(--card2); border-radius:4px; padding:0 3px; }
-.msg.md pre { background:var(--card2); border-radius:6px; padding:7px 9px; overflow-x:auto; white-space:pre; }
+/* code: a tint of the text color, since in some themes the panel color is the same as the bubble */
+.msg.md code { font-family:ui-monospace, Menlo, monospace; font-size:12.5px; background:color-mix(in srgb, var(--text) 8%, transparent); border-radius:4px; padding:1px 4px; }
+.msg.md pre { background:color-mix(in srgb, var(--text) 6%, var(--bg)); border:1px solid var(--line); border-radius:8px; padding:8px 10px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; word-break:normal; }
 .msg.md pre code { background:none; padding:0; }
+.msg.md pre code > span { display:inline-block; width:100%; box-sizing:border-box; padding-left:2ch; text-indent:-2ch; vertical-align:top; }  /* the rest of a long line sits further in */
 .msg.md table { border-collapse:collapse; font-size:13px; display:block; overflow-x:auto; }
 .msg.md th, .msg.md td { border:1px solid var(--line); padding:3px 7px; text-align:left; vertical-align:top; }
 .msg.md th { background:var(--card2); }
@@ -1054,7 +1056,7 @@ function mdRender(src) {
     if (/^\s*```/.test(l)) {
       const code = []; i++;
       while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
-      i++; out.push("<pre><code>" + mdEsc(code.join("\n")) + "</code></pre>"); continue;
+      i++; out.push("<pre><code>" + code.map(x => "<span>" + mdEsc(x) + "</span>").join("\n") + "</code></pre>")  // a line each, so a wrapped line can be indented; continue;
     }
     if (!l.trim()) { i++; continue; }
     if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { const n = Math.min(4, m[1].length); out.push("<h" + n + ">" + mdInline(m[2]) + "</h" + n + ">"); i++; continue; }
