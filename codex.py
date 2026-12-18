@@ -263,6 +263,53 @@ def threads(hours):
         return out
 
 
+_LIM = {"key": None, "val": None}
+
+
+def limits():
+    """Codex usage limits as last reported to any thread (token_count events carry them), in the shape of Claude's
+    statusline: {"five_hour": {"used_percentage", "resets_at"}, "seven_day": {...}, "plan", "at"}. None if never seen.
+    Read from the end of the newest rollouts, so it works even when no thread is on the board."""
+    with _LOCK:
+        files = sorted(_files(), key=lambda x: -x[1])[:6]
+        key = tuple(files)
+        if key == _LIM["key"]:
+            return _LIM["val"]
+        best = None
+        for f, _ in files:
+            try:
+                with open(f, "rb") as fh:
+                    fh.seek(max(0, os.path.getsize(f) - 400000))
+                    data = fh.read()
+            except OSError:
+                continue
+            for raw in reversed(data.split(b"\n")):
+                if b'"rate_limits"' not in raw or b'"primary":{' not in raw:
+                    continue
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                if best is None or (d.get("timestamp") or "") > best[0]:
+                    best = (d.get("timestamp") or "", d["payload"]["rate_limits"])
+                break
+        val = None
+        if best:
+            at, rl = best
+            val = {"plan": rl.get("plan_type"), "at": at}
+            for w in (rl.get("primary"), rl.get("secondary")):
+                if not isinstance(w, dict) or not isinstance(w.get("used_percent"), (int, float)):
+                    continue
+                k = "five_hour" if (w.get("window_minutes") or 0) <= 600 else "seven_day"
+                ends = w.get("resets_at")
+                if ends and ends < time.time():  # the window has rolled over since: nothing used in the new one yet
+                    val[k] = {"used_percentage": 0}
+                else:
+                    val[k] = {"used_percentage": w["used_percent"], "resets_at": ends}
+        _LIM.update(key=key, val=val)
+        return val
+
+
 def conversation(path, limit=40):
     """The last `limit` messages, in the same form as transcript.conversation."""
     with _LOCK:

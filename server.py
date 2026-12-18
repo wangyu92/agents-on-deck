@@ -401,6 +401,14 @@ def _codex():
         return _CODEX[1]
 
 
+def _codex_limits():
+    try:
+        return codex.limits()
+    except Exception as e:
+        print("codex limits:", repr(e)[:200], flush=True)
+        return None
+
+
 def _codex_path(sid):
     return next((t["path"] for t in _codex() if t["id"] == sid), None)
 
@@ -1420,7 +1428,7 @@ def snapshot():
         ui_ver = int(os.path.getmtime(os.path.join(HERE, "index.html")))
     except OSError:
         ui_ver = None
-    return {"now": int(time.time() * 1000), "limits": limits, "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
+    return {"now": int(time.time() * 1000), "limits": limits, "codexLimits": _codex_limits(), "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
 
 
 _SNAP_LOCK = threading.Lock()

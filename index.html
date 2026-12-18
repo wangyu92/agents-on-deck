@@ -834,7 +834,8 @@ async function tickOnce() {
       .forEach(([c, l, n]) => { const p = el("span", "pill " + c); p.append(l + " "); p.append(el("b", "", String(n))); counts.append(p); });
     const lim = document.getElementById("limits"); lim.textContent = "";
     const L = d.limits || {};
-    if (boardTab === "claude") [limitBar(T.lim5, L.five_hour, 5), limitBar(T.lim7, L.seven_day, 168)].forEach(x => x && lim.append(x));
+    const CL = boardTab === "codex" ? d.codexLimits || {} : L;  // Codex limits come from its own records
+    [limitBar(T.lim5, CL.five_hour, 5), limitBar(T.lim7, CL.seven_day, 168)].forEach(x => x && lim.append(x));
     if (d.mem) {  // host memory: sessions slow down or die when it fills up
       const m = el("div", "lim");
       m.append(el("div", "", T.mem(d.mem.pct, d.mem.swapPct)));
