@@ -246,3 +246,12 @@ def available():
         return True
     except CodexError:
         return False
+
+
+def remote_enabled():
+    """True if the app-server daemon runs with remote control on, so the ChatGPT app can open its threads."""
+    try:
+        with open(os.path.join(os.path.expanduser("~"), ".codex", "app-server-daemon", "settings.json"), encoding="utf-8") as fh:
+            return bool(json.load(fh).get("remoteControlEnabled")) and available()
+    except (OSError, ValueError, AttributeError):
+        return False
