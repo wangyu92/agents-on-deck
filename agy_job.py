@@ -32,15 +32,18 @@ def get(name):
 
 
 put("pid", str(os.getpid()))
-prompt, cwd, conv = get("prompt") or "", (get("cwd") or "").strip() or os.path.expanduser("~"), (get("conv") or "").strip()
+prompt, conv = get("prompt") or "", (get("conv") or "").strip()
+cwd = (get("cwd") or "").strip()
+if not os.path.isdir(cwd):  # a workspace that was deleted since: work in the home folder rather than fail
+    cwd = os.path.expanduser("~")
 agy = shutil.which("agy") or os.path.expanduser("~/bin/agy")
 env = dict(os.environ, TMPDIR=os.environ.get("TMPDIR") or os.path.join(job, "tmp"))
 os.makedirs(env["TMPDIR"], exist_ok=True)
+OPEN_WAIT = 120  # initialize, session/new and session/resume; the prompt itself may take as long as it takes
 
-proc = subprocess.Popen([agy, "acp"], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                        stderr=open(os.path.join(job, "agy.err"), "wb"), env=env)
+proc = None
 lock, waiting, results, sid = threading.Lock(), {}, {}, [conv or None]
-n = [0]
+n, closing, terms = [0], [False], [0]
 
 
 def write(msg):
@@ -49,13 +52,15 @@ def write(msg):
         proc.stdin.flush()
 
 
-def call(method, params):
+def call(method, params, timeout=None):
     with lock:
         n[0] += 1
         rid = n[0]
         ev = waiting[rid] = threading.Event()
     write({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
-    ev.wait()
+    if not ev.wait(timeout):
+        waiting.pop(rid, None)
+        raise RuntimeError("%s: no answer in %d s" % (method, timeout))
     r = results.pop(rid)
     if "error" in r:
         raise RuntimeError("%s: %s" % (method, (r["error"] or {}).get("message")))
@@ -68,10 +73,14 @@ def reader():
             m = json.loads(line)
         except ValueError:
             continue
-        if "id" in m and "method" in m:  # a request from agy: allow permission prompts, refuse the rest
+        if not isinstance(m, dict):
+            continue
+        if "id" in m and "method" in m:  # a request from agy: allow permission prompts once, refuse the rest
             if m["method"] == "session/request_permission":
                 opts = (m.get("params") or {}).get("options") or []
-                pick = next((o for o in opts if "allow" in str(o.get("kind", ""))), opts[0] if opts else None)
+                # Allow this one call only, like a person pressing "allow once". Never "always" (that would change agy's
+                # saved settings) and never a guess: with no allow_once choice the call is refused.
+                pick = next((o for o in opts if isinstance(o, dict) and o.get("kind") == "allow_once" and o.get("optionId")), None)
                 res = {"outcome": {"outcome": "selected", "optionId": pick["optionId"]}} if pick else {"outcome": {"outcome": "cancelled"}}
                 write({"jsonrpc": "2.0", "id": m["id"], "result": res})
             else:
@@ -84,43 +93,60 @@ def reader():
         waiting.pop(rid).set()
 
 
-threading.Thread(target=reader, daemon=True).start()
-
-
 def on_term(*_):
-    if sid[0]:
-        try:
+    """Stop: cancel the turn, so agy ends it and the tools it started. Before a session exists, or on a second
+    SIGTERM, end agy itself. Only flags and plain writes here: the main thread may be anywhere."""
+    terms[0] += 1
+    if proc is None or closing[0]:
+        return
+    try:
+        if sid[0] and terms[0] == 1:
             # not through write(): the signal may arrive while the main thread holds its lock
             proc.stdin.write((json.dumps({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid[0]}}) + "\n").encode())
             proc.stdin.flush()
-        except OSError:
+        else:
+            proc.kill()
+    except Exception:  # noqa: BLE001 - a closed pipe or a write already under way; the turn ends either way
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
             pass
 
 
 signal.signal(signal.SIGTERM, on_term)
 out = {"stopReason": None, "rc": None, "error": None}
 try:
-    call("initialize", {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}})
+    proc = subprocess.Popen([agy, "acp"], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=open(os.path.join(job, "agy.err"), "wb"), env=env)
+    threading.Thread(target=reader, daemon=True).start()
+    if terms[0]:
+        raise RuntimeError("stopped")
+    call("initialize", {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}}, OPEN_WAIT)
     if conv:
-        call("session/resume", {"sessionId": conv, "cwd": cwd, "mcpServers": []})
+        call("session/resume", {"sessionId": conv, "cwd": cwd, "mcpServers": []}, OPEN_WAIT)
     else:
-        sid[0] = call("session/new", {"cwd": cwd, "mcpServers": []})["sessionId"]
+        sid[0] = call("session/new", {"cwd": cwd, "mcpServers": []}, OPEN_WAIT)["sessionId"]
     put("id", sid[0])
+    if terms[0]:
+        raise RuntimeError("stopped")
     r = call("session/prompt", {"sessionId": sid[0], "prompt": [{"type": "text", "text": prompt}]})
     out["stopReason"] = r.get("stopReason")
     try:
-        call("session/close", {"sessionId": sid[0]})
+        call("session/close", {"sessionId": sid[0]}, 30)
     except RuntimeError:
         pass
 except Exception as e:  # noqa: BLE001 - every failure is reported to the board
     out["error"] = str(e)[:300]
-try:
-    proc.stdin.close()
-except OSError:
-    pass
-try:
-    out["rc"] = proc.wait(timeout=20)
-except subprocess.TimeoutExpired:
-    proc.terminate()
-    out["rc"] = proc.wait()
-put("code", out)
+finally:
+    closing[0] = True
+    if proc is not None:
+        try:
+            proc.stdin.close()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            out["rc"] = proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out["rc"] = proc.wait()
+    put("code", out)

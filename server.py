@@ -404,8 +404,15 @@ def _codex():
                 try:
                     ts = mod.threads(OLD_HOURS)
                     if mod is agy:  # a job the board started is working, whatever the file shows yet
-                        run = agyctl.running_ids()
+                        run, done = agyctl.running_ids(), agyctl.ended()
                         for t in ts:
+                            # its job is over and wrote nothing after: agy was stopped mid-step, so the turn is over too
+                            end, err = done.get(t["id"], (0, None))
+                            if t["id"] not in run and end and t["info"]["lastWriteAt"] <= end * 1000 + 2000:
+                                if t["info"]["status"] == "busy":
+                                    t["info"] = dict(t["info"], status="idle", error=t["info"].get("error") or "stopped")
+                                if err and err != "stopped":  # the last message from the board did not go in
+                                    t["info"] = dict(t["info"], error=str(err)[:200])
                             if t["id"] in run and t["info"]["status"] != "busy":
                                 t["info"] = dict(t["info"], status="busy", turnStartedAt=t["info"].get("turnStartedAt") or agy._iso(t["info"]["lastWriteAt"] // 1000))
                     out += [dict(t, agent=name) for t in ts]
@@ -987,7 +994,7 @@ def other_send(sid, text, pics):
     except (codexctl.CodexError, agyctl.AgyError) as e:
         print("send %s:" % sid[:12], repr(e)[:200], flush=True)
         return 409, str(e)[:160] or "fail"
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+    except Exception as e:  # noqa: BLE001 - always answer the page
         print("send %s:" % sid[:12], repr(e)[:200], flush=True)
         return 500, "fail"
     with _OTHER_LOCK:
@@ -999,14 +1006,19 @@ def other_stop(sid):
     mod, _ = _other(sid)
     try:
         if mod is codex:
-            codexctl.stop(sid)
+            ok = codexctl.stop(sid)
         elif mod is agy:
-            agyctl.stop(sid)
+            ok = agyctl.stop(sid)
         else:
             return 404, "gone"
-    except (codexctl.CodexError, OSError) as e:
+    except codexctl.CodexError as e:
         print("stop %s:" % sid[:12], repr(e)[:200], flush=True)
         return 409, str(e)[:160] or "fail"
+    except Exception as e:  # noqa: BLE001
+        print("stop %s:" % sid[:12], repr(e)[:200], flush=True)
+        return 500, "fail"
+    if not ok:  # nothing of ours was running: a turn started elsewhere is stopped there
+        return 409, "nostop"
     with _OTHER_LOCK:
         _OTHER[0] = 0
     return 200, "{}"
@@ -1555,9 +1567,11 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _send(self, code, body, ctype, cache="no-store"):
+    def _send(self, code, body, ctype, cache="no-store", extra=()):
         b = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
+        for k, v in extra:
+            self.send_header(k, v)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", cache)
         self.send_header("Content-Length", str(len(b)))
@@ -1763,7 +1777,7 @@ class H(BaseHTTPRequestHandler):
             if bad:
                 return self._send(bad[0], bad[1], "text/plain")
         if path == "/api/sessions":
-            self._send(200, snapshot_json(), "application/json; charset=utf-8")
+            self._send(200, snapshot_json(), "application/json; charset=utf-8", extra=(("X-CCB-Send", "1" if self._can_send() else "0"),))
         elif path == "/api/side":
             from urllib.parse import parse_qs
             sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]

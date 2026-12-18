@@ -7,7 +7,8 @@ app-server-control.sock links to the socket, which lies in the daemon's /tmp; th
 disconnects, and the board follows its progress in the rollout files (codex.py).
 
 The protocol is marked experimental by Codex; field names here were checked against codex-cli 0.175.
-Server-to-client requests (approvals, token refresh) are never answered here.
+Server-to-client requests (approvals, token refresh) are never answered here, so turns started here run with
+approvalPolicy "never": nobody would be there to approve a command.
 """
 import base64, json, os, socket, struct
 
@@ -53,6 +54,15 @@ class _Conn:
         except OSError as e:
             self.s.close()
             raise CodexError("nodaemon") from e
+        try:
+            self._open()
+        except Exception as e:
+            self.s.close()
+            if isinstance(e, CodexError):
+                raise
+            raise CodexError("nodaemon" if isinstance(e, OSError) else "handshake") from e
+
+    def _open(self):
         key = base64.b64encode(os.urandom(16))
         self.s.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                        b"Sec-WebSocket-Key: " + key + b"\r\nSec-WebSocket-Version: 13\r\n\r\n")
@@ -129,6 +139,8 @@ class _Conn:
         self.s.sendall(self._frame(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}).encode()))
         while True:
             m = self._message()
+            if not isinstance(m, dict):
+                continue
             if m.get("id") == rid and "method" not in m:
                 if "error" in m:
                     raise CodexError(str((m["error"] or {}).get("message") or "error")[:200])
@@ -140,28 +152,65 @@ def _with(fn):
     c = _Conn()
     try:
         return fn(c)
+    except CodexError:
+        raise
+    except OSError as e:  # the daemon went away or stopped answering
+        raise CodexError("nodaemon") from e
+    except (ValueError, KeyError, TypeError, AttributeError) as e:  # an answer of a shape this code does not know
+        raise CodexError("codexproto") from e
     finally:
         c.close()
 
 
+def _held_elsewhere(tid):
+    """True if a process other than the daemon has the thread's rollout open: a Codex with its own app-server
+    (`codex --no-daemon`, the Claude Code plugin) is writing it, and a second writer would fork its history."""
+    daemon, tail = _daemon_pid(), "-%s.jsonl" % tid
+    for p in os.listdir("/proc"):
+        if not p.isdigit() or int(p) == daemon:
+            continue
+        try:
+            fds = os.listdir("/proc/%s/fd" % p)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                link = os.readlink("/proc/%s/fd/%s" % (p, fd))
+            except OSError:
+                continue
+            if link.endswith(tail) and "/rollout-" in link:
+                return True
+    return False
+
+
 def start(text, cwd, name=None):
-    """A new thread with one message. Returns the thread id. Model, effort and permissions are the user's defaults."""
+    """A new thread with one message. Returns the thread id. Model, effort and sandbox are the user's defaults."""
     def go(c):
-        t = c.call("thread/start", {"cwd": cwd})["thread"]
+        t = c.call("thread/start", {"cwd": cwd, "approvalPolicy": "never"})["thread"]
         if name:
             try:
                 c.call("thread/name/set", {"threadId": t["id"], "name": name})
             except CodexError:
                 pass
-        c.call("turn/start", {"threadId": t["id"], "input": [{"type": "text", "text": text, "text_elements": []}]})
+        try:
+            c.call("turn/start", {"threadId": t["id"], "input": [{"type": "text", "text": text, "text_elements": []}]})
+        except (CodexError, OSError):
+            try:  # no message went in: do not leave an empty thread behind
+                c.call("thread/delete", {"threadId": t["id"]})
+            except (CodexError, OSError):
+                pass
+            raise
         return t["id"]
     return _with(go)
 
 
 def send(tid, text):
     """Send a message to a thread. While a turn runs, Codex adds it to that turn."""
+    if _held_elsewhere(tid):
+        raise CodexError("codexopen")
+
     def go(c):
-        c.call("thread/resume", {"threadId": tid, "excludeTurns": True})
+        c.call("thread/resume", {"threadId": tid, "excludeTurns": True, "approvalPolicy": "never"})
         c.call("turn/start", {"threadId": tid, "input": [{"type": "text", "text": text, "text_elements": []}]})
     return _with(go)
 

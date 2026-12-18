@@ -16,6 +16,7 @@ HELPER = os.path.join(ROOT, "agy_job.py")  # copied here from the code folder, w
 CONV_RE = re.compile(r"^[0-9a-f-]{36}$")
 MAX_JOBS = 3  # each one holds an agy process of about 300 MB
 KEEP = 24 * 3600
+STUCK = 6 * 3600  # a job still running after this is stopped
 
 _lock = threading.Lock()
 
@@ -49,17 +50,26 @@ def _alive(pid):
 
 
 def jobs():
-    """Jobs as [{"dir", "id", "pid", "running", "code", "at"}], newest first. Old finished ones are deleted."""
+    """Jobs as [{"dir", "id", "pid", "running", "code", "at", "end"}], newest first. Old finished ones are deleted.
+    Several threads call this at once, so a folder may vanish under it."""
     out = []
     for d in glob.glob(os.path.join(JOBS, "*")):
-        if not os.path.isdir(d):
+        try:
+            if not os.path.isdir(d):
+                continue
+            code = _read(os.path.join(d, "code"))
+            pid = _read(os.path.join(d, "pid"))
+            pid = int(pid) if pid and pid.isdigit() else None
+            at = os.path.getmtime(d)
+            started = _read(os.path.join(d, "started"))
+            started = float(started) if started else at
+            alive = _alive(pid) if pid else False
+            running = code is None and (alive or (not pid and time.time() - at < 60))  # 60 s for tmux to start it
+            if running and pid and time.time() - started > STUCK:
+                os.kill(pid, signal.SIGTERM)  # twice over two polls: the second one ends agy itself
+            end = os.path.getmtime(os.path.join(d, "code")) if code is not None else (None if running else at)
+        except (OSError, ValueError):
             continue
-        code = _read(os.path.join(d, "code"))
-        pid = _read(os.path.join(d, "pid"))
-        pid = int(pid) if pid and pid.isdigit() else None
-        at = os.path.getmtime(d)
-        started = _read(os.path.join(d, "started"))
-        running = code is None and (_alive(pid) if pid else time.time() - at < 60)  # 60 s for tmux to start it
         if not running and time.time() - at > KEEP:
             shutil.rmtree(d, ignore_errors=True)
             continue
@@ -68,7 +78,7 @@ def jobs():
         except ValueError:
             code = {"error": "bad result"}
         out.append({"dir": d, "id": _read(os.path.join(d, "id")) or _read(os.path.join(d, "conv")), "pid": pid,
-                    "running": running, "code": code, "at": float(started) if started else at})
+                    "running": running, "code": code, "at": started, "end": end})
     return sorted(out, key=lambda j: -j["at"])
 
 
@@ -76,9 +86,19 @@ def running_ids():
     return {j["id"] for j in jobs() if j["running"] and j["id"]}
 
 
+def ended():
+    """{conversation id: (when its newest board job ended, its error or None)} for jobs that are over."""
+    out = {}
+    for j in jobs():
+        if j["id"] and not j["running"] and j["end"] and j["id"] not in out:
+            out[j["id"]] = (j["end"], (j["code"] or {}).get("error") if isinstance(j["code"], dict) else None)
+    return out
+
+
 def _open_elsewhere(cid):
-    """True if a process other than our jobs has the conversation file open (a TUI, the remote daemon)."""
-    target = cid + ".db"
+    """True if another process has the conversation open. An agy TUI keeps the .db and presence/<id>.lock open for
+    as long as it shows that conversation, even when idle (checked on agy 1.6.0)."""
+    targets = ("/conversations/" + cid + ".db", "/presence/" + cid + ".lock")
     for p in os.listdir("/proc"):
         if not p.isdigit():
             continue
@@ -88,7 +108,7 @@ def _open_elsewhere(cid):
             continue
         for fd in fds:
             try:
-                if os.readlink("/proc/%s/fd/%s" % (p, fd)).endswith("/conversations/" + target):
+                if os.readlink("/proc/%s/fd/%s" % (p, fd)).endswith(targets):
                     return True
             except OSError:
                 pass
@@ -113,7 +133,11 @@ def _run(runner, cwd, text, conv=None):
         q = shlex.quote
         cmd = ('P=$(command -v python3 || echo /usr/bin/python3); "$P" -I %s %s > %s 2>&1'
                % (q(HELPER), q(d), q(os.path.join(d, "out"))))
-        runner(cwd, cmd)
+        try:
+            runner(cwd, cmd)
+        except Exception:
+            shutil.rmtree(d, ignore_errors=True)  # it never started: do not let it count as running
+            raise
     return d
 
 
@@ -132,6 +156,9 @@ def start(runner, text, cwd, wait=40):
             except ValueError:
                 raise AgyError("agyfail")
         time.sleep(0.3)
+    pid = _read(os.path.join(d, "pid"))  # too slow: stop it, so "not sent" stays true and a retry makes no twin
+    if pid and pid.isdigit() and _alive(int(pid)):
+        os.kill(int(pid), signal.SIGTERM)
     raise AgyError("agyslow")
 
 
