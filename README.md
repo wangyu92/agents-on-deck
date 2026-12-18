@@ -58,7 +58,7 @@ The container uses `restart: unless-stopped`, so it comes back after a reboot. R
 | `CCB_LANG` | `en` | Default screen language and summary language (`en`, `ko`) |
 | `CCB_SUMMARY_MODEL` | `claude-opus-5-5` | Model for summaries |
 | `CCB_DONE_MIN` | `120` | Minutes a finished session stays in "Just finished" |
-| `CCB_OLD_HOURS` | `24` | Hours after which an idle session moves to "Idle, older" |
+| `CCB_OLD_HOURS` | `24` | Hours after which an idle session moves to "Idle, over {h}h" |
 | `CCB_REMIND_MIN` | `5` | Minutes between repeat chimes while a session needs you (`0` = once) |
 | `CCB_POLL_SEC` | `3` | Seconds between screen refreshes |
 | `CCB_PUSH_DONE_MIN` | `1` | Notify about a finished turn only if it took at least this many minutes (`0` = always) |
