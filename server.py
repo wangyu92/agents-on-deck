@@ -96,7 +96,10 @@ if SUMMARY_MODE not in ("auto", "on", "off"):
     sys.exit("CCB_SUMMARY must be auto, on, or off (got %r)" % SUMMARY_MODE)
 # on: summarize every finished turn of every live session ahead of time (paid calls for chats nobody opens)
 PREWARM = os.environ.get("CCB_SUMMARY_PREWARM", "off").strip().lower() == "on"
-CONFIG = json.dumps({"newDir": os.path.basename(NEW_CWD.rstrip("/")) or NEW_CWD, "send": SEND_MODE != "off", "doneMin": DONE_MIN, "oldHours": OLD_HOURS, "remindMin": REMIND_MIN, "pollSec": POLL_SEC})
+# With sending on, starting new chats and ending sessions can each be turned off on their own
+NEW_ON = os.environ.get("CCB_NEW", "on").strip().lower() != "off"
+END_ON = os.environ.get("CCB_END", "on").strip().lower() != "off"
+CONFIG = json.dumps({"newDir": os.path.basename(NEW_CWD.rstrip("/")) or NEW_CWD, "send": SEND_MODE != "off", "newOn": NEW_ON, "endOn": END_ON, "doneMin": DONE_MIN, "oldHours": OLD_HOURS, "remindMin": REMIND_MIN, "pollSec": POLL_SEC})
 PORT = int(os.environ.get("CCB_PORT", "8791"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = {
@@ -466,9 +469,11 @@ def _agy_bin():
     return shlex.quote(agyctl.BIN) if agyctl.BIN else "$(command -v agy)"
 
 
-def _agy_usage():
+def _agy_usage():  # runs on the host, so only with sending on (CCB_SEND=off runs nothing there)
     """Run `agy usage --json` on the host every 10 minutes while agy threads are on the board. It needs agy's own
     sign-in, which the container does not have, so it runs through tmux like the side chat."""
+    if SEND_MODE == "off":
+        return
     if not any(t["agent"] == "agy" for t in _codex()) or time.time() - _AGY_AT[0] < 600:
         return
     _AGY_AT[0] = time.time()
@@ -490,6 +495,8 @@ _EFF_RE = re.compile(r"^(.*)-(none|low|medium|high|xhigh|max)$")
 
 def _agy_models_refresh():
     """`agy models` on the host every 6 hours, for the model menu of agy chats (jobs also save the list they see)."""
+    if SEND_MODE == "off":
+        return
     if not agy.installed() or time.time() - _MODELS_AT[1] < 6 * 3600:
         return
     _MODELS_AT[1] = time.time()
@@ -862,8 +869,8 @@ def send_key(sid, key):
     with _SEND_LOCK:
         try:
             mode = _pane_mode(d, tmux, pane)
-            if mode is None:
-                return 409, "notmux"
+            if mode is None:  # the session names a pane that tmux no longer has
+                return 409, "nopane"
             if mode != "0":
                 tmux("send-keys", "-t", pane, "-X", "cancel")
             tmux("send-keys", "-t", pane, key)
@@ -978,8 +985,8 @@ def set_option(sid, what, value):
     with _SEND_LOCK:
         try:
             mode = _pane_mode(d, tmux, pane)
-            if mode is None:
-                return 409, "notmux"
+            if mode is None:  # the session names a pane that tmux no longer has
+                return 409, "nopane"
             if mode != "0":
                 tmux("send-keys", "-t", pane, "-X", "cancel")
             _drive_dialog(tmux, pane, *args)
@@ -1042,8 +1049,8 @@ def rename(sid, name):
     with _SEND_LOCK:
         try:
             mode = _pane_mode(d, tmux, pane)
-            if mode is None:
-                return 409, "notmux"
+            if mode is None:  # the session names a pane that tmux no longer has
+                return 409, "nopane"
             if mode != "0":
                 tmux("send-keys", "-t", pane, "-X", "cancel")
             if any(x.startswith(_EDGE) for x in tmux("capture-pane", "-p", "-t", pane).split("\n")):
@@ -1110,6 +1117,11 @@ def other_send(sid, text, pics, model=None, effort=None):
                 raise agyctl.AgyError("agynobin")
             return 200, json.dumps({"id": agyctl.start(_host_runner, text, NEW_CWD, model=m, images=images)})
         mod, _ = _other(sid)
+        if mod is codex and text == "/compact":  # the one slash command Codex chats get: its own compaction
+            codexctl.compact(sid)
+            with _OTHER_LOCK:
+                _OTHER[0] = 0
+            return 200, "compacting"
         if mod is codex:
             codexctl.send(sid, text, model=m, effort=e, images=images)
         elif mod is agy:
@@ -1248,8 +1260,8 @@ def stop_turn(sid, take):
             return 429, "fast"
         try:
             mode = _pane_mode(d, tmux, pane)
-            if mode is None:
-                return 409, "notmux"
+            if mode is None:  # the session names a pane that tmux no longer has
+                return 409, "nopane"
             if mode != "0":
                 tmux("send-keys", "-t", pane, "-X", "cancel")
             if any(x.startswith(_EDGE) for x in tmux("capture-pane", "-p", "-t", pane).split("\n")):
@@ -1317,8 +1329,8 @@ def cancel_queued(sid, q):
             if any(x["raw"] is None or "[Image #" in x["raw"] for x in items):
                 return 409, "mixed"  # could not be typed again
             mode = _pane_mode(d, tmux, pane)
-            if mode is None:
-                return 409, "notmux"
+            if mode is None:  # the session names a pane that tmux no longer has
+                return 409, "nopane"
             if mode != "0":
                 tmux("send-keys", "-t", pane, "-X", "cancel")
             if any(x.startswith(_EDGE) for x in tmux("capture-pane", "-p", "-t", pane).split("\n")):
@@ -1374,8 +1386,8 @@ def send_text(sid, text, pics=()):
             return 429, "fast"
         try:
             mode = _pane_mode(d, tmux, pane)
-            if mode is None:
-                return 409, "notmux"
+            if mode is None:  # the session names a pane that tmux no longer has
+                return 409, "nopane"
             if mode != "0":  # scrolled back: keys would go to copy mode instead of the session
                 tmux("send-keys", "-t", pane, "-X", "cancel")
             _submit(tmux, pane, text)
@@ -1537,10 +1549,51 @@ def _side_model(sid):
     return (m + "[1m]" if m and big and "[" not in m else m), (eff if eff in EFFORTS else None)
 
 
+def _codex_side(sid, text):
+    """Side question to a Codex thread: an ephemeral read-only fork answers it (codexctl.side), nothing is saved."""
+    with _side_lock:
+        if sid in _side_jobs:
+            return 409, "sidebusy"
+        past, n = [], 0
+        for x in reversed([x for x in _side_items(sid) if x.get("a")]):
+            n += len(x["q"]) + len(x["a"])
+            if n > SIDE_HISTORY:
+                break
+            past.insert(0, "Side question: %s\n\nYour answer: %s" % (x["q"], x["a"]))
+        note = SIDE_NOTE.replace("(Read, Grep, Glob)", "(the sandbox is read-only)") + ("\n\nEarlier side questions in this side chat, with your answers:\n\n" + "\n\n---\n\n".join(past) if past else "")
+        job, item = str(uuid.uuid4()), {"q": text, "at": int(time.time() * 1000), "a": None}
+        _side_jobs[sid] = {"uuid": job, "at": time.time(), "item": item}
+        _side_save(sid, _side_items(sid) + [item])
+
+    def run():
+        a, err = None, None
+        try:
+            a = codexctl.side(sid, text, note, SIDE_SECS, lambda: _side_jobs.get(sid, {}).get("uuid") != job) or None
+            err = None if a else "noanswer"
+        except codexctl.CodexError as e:
+            err = str(e) if str(e) in ("stopped", "timeout") else (str(e)[:300] or "noanswer")
+        except Exception as e:  # noqa: BLE001 - the question must not stay open
+            print("codex side:", repr(e)[:200], flush=True)
+            err = "noanswer"
+        with _side_lock:
+            items = _side_items(sid)
+            for x in reversed(items):
+                if x.get("a") is None and not x.get("err"):
+                    x["a"], x["err"] = (a, None) if a else (None, err)
+                    break
+            _side_save(sid, items)
+            if _side_jobs.get(sid, {}).get("uuid") == job:
+                del _side_jobs[sid]
+    threading.Thread(target=run, daemon=True).start()
+    return 200, "asked"
+
+
 def side_ask(sid, text):
     text = "".join(c for c in str(text).replace("\r\n", "\n") if c in "\n\t" or c.isprintable()).strip()
     if not 0 < len(text) <= SIDE_MAX:
         return 400, "length"
+    if _other(sid)[0] is codex:
+        return _codex_side(sid, text)
     d = _pane(sid)[0]
     if not d:
         return 404, "gone"
@@ -1786,6 +1839,9 @@ def _watch():
             print("watch:", repr(e)[:200], flush=True)
 
 
+_WINDOW = {"five_hour": 5 * 3600, "seven_day": 7 * 86400}
+
+
 def plan_limits(saved):
     """Current plan limits from the saved statusline JSONs. An idle session can save its old numbers again, so the
     newest file is not always right. Use only grows until a reset: take the latest window, then its highest value."""
@@ -1794,9 +1850,11 @@ def plan_limits(saved):
         for name, o in ((d or {}).get("rate_limits") or {}).items():
             if isinstance(o, dict) and isinstance(o.get("used_percentage"), (int, float)):
                 seen.setdefault(name, []).append(o)
-    out = {}
+    out, now = {}, time.time()
     for name, rows in seen.items():
         last = max(o.get("resets_at") or 0 for o in rows)
+        if last and last < now - _WINDOW.get(name, 7 * 86400):  # ended a whole window ago: nothing current is known
+            continue
         # reset times a few minutes apart are the same window
         out[name] = max((o for o in rows if (o.get("resets_at") or 0) >= last - 600), key=lambda o: o["used_percentage"])
     return out or None
@@ -1849,7 +1907,8 @@ def snapshot():
         cw = sl.get("context_window") or {}
         cost = sl.get("cost") or {}
         s.update({
-            "ctxPct": cw.get("used_percentage"),
+            # a fresh statusline can report 0 for a long conversation: no number beats a wrong one
+            "ctxPct": None if cw.get("used_percentage") == 0 and (cw.get("total_input_tokens") or 0) > 20000 else cw.get("used_percentage"),
             "ctxSize": cw.get("context_window_size"),
             "costUsd": cost.get("total_cost_usd"),
             "linesAdded": cost.get("total_lines_added"),
@@ -1897,7 +1956,7 @@ def snapshot():
             "agentModels": _opt("models", agent_models, {}), "agyRemote": _agy_remote(),
             "codexRemote": _opt("codex remote", codexctl.remote_enabled, False), "codexHost": _opt("codex host", codexctl.host_id),
             "codexDaemon": daemon, "agyRunner": agy_runner, "diag": diag,
-            "newChat": [a for a, ok in (("claude", runner), ("codex", daemon), ("agy", agy_runner)) if ok], "sessions": out,
+            "newChat": [a for a, ok in (("claude", runner), ("codex", daemon), ("agy", agy_runner)) if ok and NEW_ON], "sessions": out,
             "uiVer": ui_ver, "api": _opt("api", api_money), "sec": _opt("sec", sec_summary), "mem": _opt("mem", nas_memory),
             "cpu": _opt("cpu", nas_cpu), "disk": _opt("disk", host_disk), "tokensToday": _opt("tokens", TOK.today),
             "push": PUSH.public if PUSH else None}
@@ -2032,6 +2091,8 @@ class H(BaseHTTPRequestHandler):
                 code, msg = stop_turn(str(req["id"]), req.get("take") is True)
                 return self._send(code, msg, "text/plain; charset=utf-8")
             if path == "/api/end":
+                if not END_ON:
+                    return self._send(403, "endoff", "text/plain")
                 code, msg = end_session(str(req["id"]))
                 return self._send(code, msg, "text/plain; charset=utf-8")
             if path == "/api/cancel":
@@ -2052,6 +2113,8 @@ class H(BaseHTTPRequestHandler):
             sid, text, pics = str(req["id"]), str(req["text"]), [str(p) for p in req.get("pics") or []]
         except (ValueError, KeyError, TypeError, OSError):
             return self._send(400, "bad json", "text/plain")
+        if sid.startswith("new:") and not NEW_ON:
+            return self._send(403, "newoff", "text/plain")
         if sid == "new:claude":
             code, msg = claude_new(text, pics)
             return self._send(code, msg, "text/plain; charset=utf-8")

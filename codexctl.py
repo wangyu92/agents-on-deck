@@ -10,7 +10,7 @@ The protocol is marked experimental by Codex; field names here were checked agai
 Server-to-client requests (approvals, token refresh) are never answered here, so turns started here run with
 approvalPolicy "never": nobody would be there to approve a command.
 """
-import base64, json, os, socket, struct, time
+import base64, json, os, select, socket, struct, time
 
 LINK = os.path.join(os.path.expanduser("~"), ".codex", "app-server-control", "app-server-control.sock")
 TIMEOUT = 15
@@ -288,3 +288,42 @@ def host_id():
 def rename(tid, name):
     """Set the thread's name, as the Codex app's rename does."""
     return _with(lambda c: c.call("thread/name/set", {"threadId": tid, "name": name}))
+
+
+def compact(tid):
+    """Shorten the thread's context, as /compact does in Codex. Progress shows up in its rollout."""
+    if _held_elsewhere(tid):
+        raise CodexError("codexopen")
+
+    def go(c):
+        c.call("thread/resume", {"threadId": tid, "excludeTurns": True, "approvalPolicy": "never"})
+        c.call("thread/compact/start", {"threadId": tid})
+    return _with(go)
+
+
+def side(tid, text, note, secs, stopped):
+    """A side question: answered in an ephemeral, read-only fork of the thread, so nothing is saved and the thread
+    itself is not touched. Waits on this connection for the answer. stopped() is polled to give up early."""
+    def go(c):
+        f = c.call("thread/fork", {"threadId": tid, "ephemeral": True, "excludeTurns": True, "approvalPolicy": "never",
+                                   "sandbox": "read-only", "developerInstructions": note})
+        fid = f["thread"]["id"]
+        turn = c.call("turn/start", {"threadId": fid, "input": [{"type": "text", "text": text, "text_elements": []}],
+                                     "approvalPolicy": "never", "sandboxPolicy": {"type": "readOnly"}})["turn"]["id"]
+        end, parts = time.time() + secs, []
+        while True:
+            if stopped() or time.time() > end:
+                try:
+                    c.call("turn/interrupt", {"threadId": fid, "turnId": turn})
+                except (CodexError, OSError):
+                    pass
+                raise CodexError("stopped" if stopped() else "timeout")
+            if not c.buf and not select.select([c.s], [], [], 1)[0]:
+                continue
+            m = c._message()
+            p = m.get("params") or {} if isinstance(m, dict) else {}
+            if m.get("method") == "item/completed" and (p.get("item") or {}).get("type") == "agentMessage":
+                parts.append(str(p["item"].get("text") or ""))
+            elif m.get("method") == "turn/completed" and (p.get("turn") or {}).get("id") in (turn, None):
+                return "\n\n".join(x for x in parts if x.strip()).strip()
+    return _with(go)

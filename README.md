@@ -212,14 +212,14 @@ codex app-server daemon bootstrap     # set it up to be managed for you (add --r
 
 These commands were not run while writing this README. The board looks for a running `codex app-server ... --managed-daemon` process. Without it, Codex chats are read-only and the message box says so.
 
-- With sending on, the Codex tab has a `New chat` button, and Codex chats get a message box and a Stop button (pictures and files too; no slash commands, terminal dialogs or side questions, which are Claude terminal features). Files are named by path in the message, as for Claude, and Codex opens them. Chats started here also appear in the ChatGPT app.
+- With sending on, the Codex tab has a `New chat` button, and Codex chats get a message box and a Stop button (pictures and files too). Of the slash commands only `/compact` works, through Codex's own compaction; terminal dialogs are a Claude feature. Side questions work as for Claude: Codex answers in a temporary, read-only copy of the thread (`thread/fork` with `ephemeral`), so nothing is saved to the thread. Files are named by path in the message, as for Claude, and Codex opens them. Chats started here also appear in the ChatGPT app.
 - A message sent while Codex works joins the running turn. A conversation that a separate Codex process is writing (`codex --no-daemon`, a plugin) is refused. Stop interrupts the turn; a command Codex already started may run to its end.
 - Rename with the pencil. The model button lists the models Codex offers with their efforts; the choice goes with your next message, the chat keeps it, and new chats start with the last choice (kept in the browser). Until you pick one, a new chat uses Codex's own default.
 - Open in Codex: when the daemon runs with remote control on (`remoteControlEnabled` in `~/.codex/app-server-daemon/settings.json`), Codex cards and chats get a `Codex` button that opens the thread in the ChatGPT app (or on the web without the app). The phone must be paired with the host (`codex remote-control pair`).
 
 ## agy
 
-Antigravity CLI (agy) conversations (from `~/.gemini/antigravity-cli`) appear in the agy tab: conversations typed in the TUI, sent from the web or phone, or started from the board. They open in Flow and Messages like Claude sessions, and their cards show the same fields as Codex cards. The tab shows the Gemini models' 5-hour and weekly limits from `agy usage --json`, which the server runs on the host every 10 minutes while agy conversations are on the board.
+Antigravity CLI (agy) conversations (from `~/.gemini/antigravity-cli`) appear in the agy tab: conversations typed in the TUI, sent from the web or phone, or started from the board. They open in Flow and Messages like Claude sessions, and their cards show the same fields as Codex cards. The tab shows the Gemini models' 5-hour and weekly limits from `agy usage --json`, which the server runs on the host every 10 minutes while agy conversations are on the board. That command, and `agy models` for the model menu, run only when `CCB_SEND` is not `off`, so a view-only board runs nothing on the host and shows no agy limit bars.
 
 **Everything that runs agy (sending, new chats, the limit bars and the model list) needs at least one Claude Code session running inside tmux**, because that is how the container reaches the host. The server runs the agy binary from `CCB_AGY_BIN`, or `agy` on the tmux server's PATH.
 
@@ -260,6 +260,8 @@ New Codex and agy chats work in `CCB_NEW_CWD` (default: your home folder).
 | `CCB_NEW_CWD` | your home folder | Folder new Claude, Codex and agy chats from the board work in; pick one Claude Code already trusts |
 | `CCB_NEW_CMD` | `claude` | Command typed into the new tmux pane to start a Claude chat (your shell's aliases apply). `"claude --permission-mode acceptEdits"` auto-approves file edits only |
 | `CCB_NEW_TMUX` | the tmux session most Claude sessions run in | tmux session that gets new Claude chats |
+| `CCB_NEW` | `on` | `off`: no `New chat` buttons, even with sending on |
+| `CCB_END` | `on` | `off`: no power button (ending sessions), even with sending on |
 | `CCB_NEW_LAYOUT` | `window` | `window`: each new Claude chat gets its own tmux window. `split`: split the last window when it has one pane |
 | `CCB_AGY_BIN` | empty (`agy` on the tmux server's PATH) | agy binary run on the host |
 | `CCB_SUMMARY` | `auto` | `auto` (on when the key file exists), `on`, `off` |
@@ -294,6 +296,7 @@ Errors from sending appear on screen as sentences; the word in the second column
 | Limit boxes show `—`, context % starts with `~` | | The statusline hook is not set up, or no reply came yet (Install step 2) |
 | A line instead of the message box | | It names the reason: sending off, `local` mode, session outside tmux, no Codex daemon, or agy without a tmux runner |
 | "The board reaches sessions through tmux, and none is reachable" | `notmux` | Start Claude Code inside tmux (`tmux new -s cc`, then `claude`) |
+| "The tmux pane of this session is gone" | `nopane` | The pane was closed or moved to another tmux server; restart the session in tmux |
 | "this needs one Claude Code session already running inside tmux" | `nohostrunner` | agy control needs a Claude Code session in tmux |
 | "the session is waiting for an answer to a prompt" | `waiting` | Answer it in the terminal or with Open in Claude |
 | "there is unsent text in that terminal" | `draft` | Clear or send the typed text in that terminal |

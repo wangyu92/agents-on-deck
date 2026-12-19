@@ -57,6 +57,8 @@ In each case it kills only the pane it made.
 
 Through the session's tmux the server runs `claude -p --resume <session> --fork-session --no-session-persistence` on the host, with the session's model and effort, so Claude Code answers in a copy of the conversation (subscription usage). Only Read, Grep and Glob are allowed. Follow-up questions carry the earlier questions and answers; the chat is kept in `~/.cache/cc-board/side/` for 7 days.
 
+Codex threads: the server connects to the app-server daemon, calls `thread/fork` with `ephemeral: true`, `sandbox: read-only` and the side note as `developerInstructions`, starts a turn with a read-only sandbox policy, and waits on that connection for `item/completed` (agent messages) until `turn/completed`. Stop sends `turn/interrupt` to the fork. Nothing is written to a rollout. `/compact` in a Codex chat calls `thread/resume` then `thread/compact/start`.
+
 ### Media
 
 - Pictures and files Claude sent (SendUserFile) and pictures sent to the session are served from `/api/media` at signed addresses. The signature is an HMAC of the session, the file reference and the day, keyed with the access key, so links expire after one to two days and a new key invalidates them. Files the session sent are served only while that session is alive, since the server finds them through its process.

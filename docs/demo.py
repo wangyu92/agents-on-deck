@@ -65,6 +65,19 @@ TEXT = {
 IDLE = {"en": ["blog-post", "landing-page", "search-index", "auth-service", "ci-cache", "design-tokens", "old-prototype", "q3-report"],
         "ko": ["블로그 글", "랜딩 페이지", "검색 색인", "인증 서비스", "CI 캐시", "디자인 토큰", "옛 시제품", "3분기 보고서"]}
 IDLE_MIN = [45, 130, 260, 480, 700, 1100, 2900, 5800]
+# Codex threads and agy conversations: (agent, name, status, minutes, model, effort, ctx %, last prompt, last reply)
+OTHER = {
+    "en": [("codex", "payments-webhooks", "busy", 6, "gpt-6.2-sol", "high", 34, "Retry failed Stripe webhooks with backoff", None),
+           ("codex", "cli-flags", "idle", 18, "gpt-6.2-sol", "medium", 12, "Add --json output to every list command", "Done: 9 commands print JSON, tests updated."),
+           ("codex", "perf-profile", "idle", 140, "gpt-6.2-sol", "high", 51, "Profile the search endpoint under load", "p95 went from 840 ms to 210 ms; details in PERF.md."),
+           ("agy", "ui-polish", "busy", 2, "Gemini 3.5 Pro", "high", 22, "Tighten spacing on the settings screens", None),
+           ("agy", "translations", "idle", 75, "Gemini 3.5 Flash", "medium", 8, "Fill in missing German strings", "Added 64 strings; 3 need a native check.")],
+    "ko": [("codex", "결제 웹훅", "busy", 6, "gpt-6.2-sol", "high", 34, "실패한 Stripe 웹훅을 간격을 늘려 가며 다시 보내게 해 줘", None),
+           ("codex", "CLI 옵션", "idle", 18, "gpt-6.2-sol", "medium", 12, "목록 명령마다 --json 출력 넣어 줘", "명령 9개가 JSON을 출력하고 테스트도 고쳤습니다."),
+           ("codex", "성능 측정", "idle", 140, "gpt-6.2-sol", "high", 51, "검색 API를 부하 상태에서 측정해 줘", "p95가 840ms에서 210ms로 줄었습니다. 자세한 내용은 PERF.md에 있습니다."),
+           ("agy", "화면 다듬기", "busy", 2, "Gemini 3.5 Pro", "high", 22, "설정 화면 간격 좁혀 줘", None),
+           ("agy", "번역", "idle", 75, "Gemini 3.5 Flash", "medium", 8, "빠진 독일어 문구 채워 줘", "문구 64개를 넣었고 3개는 원어민 확인이 필요합니다.")],
+}
 
 
 def snapshot(lang):
@@ -82,12 +95,23 @@ def snapshot(lang):
     for i, name in enumerate(IDLE[lang]):
         out.append({"id": "idle-%d" % i, "name": name, "status": "idle", "since": now - IDLE_MIN[i] * MIN,
                     "rssMB": 180 + i * 9, "modelName": "Sonnet 5.5"})
+    for i, (agent, name, st, ago, model, effort, ctx, prompt, reply) in enumerate(OTHER[lang]):
+        out.append({"id": "%s-%d" % (agent, i), "agent": agent, "name": name, "status": st, "since": now - ago * MIN,
+                    "modelName": model, "model": model, "effort": effort, "ctxPct": ctx, "lastPrompt": prompt, "lastText": reply,
+                    "turnStartedAt": now - ago * MIN if st == "busy" else None, "lastTurnSec": 90 + i * 41,
+                    "tokens": [40000 + i * 9000, 0, 900000 + i * 150000, 6000 + i * 900], "lastWriteAt": now - ago * MIN})
     hour = 3600
     t = time.time()
     return {"now": now, "sessions": out, "uiVer": 1, "sec": {}, "api": None,
             "limits": {"five_hour": {"used_percentage": 46, "resets_at": t + 2.2 * hour},
                        "seven_day": {"used_percentage": 61, "resets_at": t + 2.5 * 24 * hour}},
             "mem": {"pct": 58, "usedGB": 9.3, "totalGB": 16, "swapPct": 4},
+            "cpu": {"pct": 23, "load": 1.8, "cores": 8}, "disk": {"pct": 41, "freeGB": 1180},
+            "otherLimits": {"codex": {"five_hour": {"used_percentage": 38, "resets_at": t + 3.1 * hour},
+                                      "seven_day": {"used_percentage": 27, "resets_at": t + 4.2 * 24 * hour}},
+                            "agy": {"five_hour": {"used_percentage": 12, "resets_at": t + 1.4 * hour},
+                                    "seven_day": {"used_percentage": 44, "resets_at": t + 3 * 24 * hour}}},
+            "newChat": ["claude", "codex", "agy"], "codexDaemon": True, "agyRunner": True,
             "tokensToday": [210000, 9800000, 402000000, 2600000]}
 
 
