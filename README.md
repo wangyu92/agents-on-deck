@@ -1,10 +1,12 @@
-# cc-board
+# Agents on Deck
+
+Formerly cc-board. The container, the config and cache folders (`~/.config/cc-board`, `~/.cache/cc-board`) and the `CCB_` settings keep that name, so existing installs keep working.
 
 A self-hosted board for the coding agents running on one machine: Claude Code sessions, Codex threads and Antigravity CLI (agy) conversations, each agent in its own tab. It shows which sessions are waiting for you, which just finished, and which are still working, and it chimes or sends a push notification when one needs you or ends. From a phone, tablet or any browser you can also read each conversation, send messages, pictures and files, stop a turn, start new chats, and jump to the session in the Claude, ChatGPT or agy app.
 
 한국어: [README.ko.md](README.ko.md)
 
-![cc-board on an iPad mini, light mode](docs/screenshot.png)
+![Agents on Deck in a browser, light mode](docs/screenshot.png)
 
 Dark mode: [docs/screenshot-dark.png](docs/screenshot-dark.png). All sessions in the screenshots are made up.
 
@@ -12,7 +14,7 @@ How it works inside (data formats, tmux tricks, daemon protocols): [docs/INTERNA
 
 ## Why
 
-Several Claude Code sessions (and Codex or agy chats) each stop at some point to wait for you: a permission prompt, a question, or a finished task. cc-board lets you see which one is waiting, and why, away from the terminal, especially on your phone, and reply to the ones that only need a message.
+Several Claude Code sessions (and Codex or agy chats) each stop at some point to wait for you: a permission prompt, a question, or a finished task. Agents on Deck lets you see which one is waiting, and why, away from the terminal, especially on your phone, and reply to the ones that only need a message.
 
 A day with it:
 
@@ -96,7 +98,7 @@ Where data leaves the machine:
 
 1. Clone it and start it. The first run copies `.env.example` to `.env` (filling in your home folder, user and group ids and time zone), creates an access key, and starts the container.
    ```sh
-   git clone https://github.com/wangyu92/cc-board.git ~/cc-board
+   git clone https://github.com/wangyu92/agents-on-deck.git ~/cc-board
    ~/cc-board/start.sh
    ```
    Run it as the user who owns `~/.claude`, not as root; that user must be in the `docker` group. `start.sh` stops with a message on macOS and on Docker Desktop.

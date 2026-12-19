@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Claude Session Board",
-  "short_name": "CC Sessions",
+  "name": "Agents on Deck",
+  "short_name": "Agents on Deck",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

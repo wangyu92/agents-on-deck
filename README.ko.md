@@ -1,4 +1,6 @@
-# cc-board (한국어)
+# Agents on Deck (한국어)
+
+예전 이름은 cc-board입니다. 컨테이너, 설정과 캐시 폴더(`~/.config/cc-board`, `~/.cache/cc-board`), `CCB_` 설정은 그 이름을 그대로 써서 기존 설치는 그대로 동작합니다.
 
 한 기기에서 돌아가는 코딩 에이전트를 한 화면에서 보는 직접 설치형 상태판입니다. Claude Code 세션, Codex 대화, Antigravity CLI(agy) 대화를 에이전트마다 탭으로 나눠 보여 줍니다. 사용자의 응답을 기다리는 세션, 방금 작업을 마친 세션, 작업 중인 세션을 카드로 나누고, 확인이 필요하거나 작업이 끝나면 소리와 푸시 알림으로 알립니다. 휴대폰, 태블릿, 브라우저에서 대화를 읽고, 메시지와 사진과 파일을 보내고, 작업을 멈추고, 새 대화를 시작하고, Claude, ChatGPT, agy 앱의 그 세션으로 바로 넘어갈 수 있습니다.
 
@@ -12,7 +14,7 @@ English: [README.md](README.md)
 
 ## 왜 쓰나
 
-Claude Code 세션 여러 개(그리고 Codex나 agy 대화)는 저마다 어느 순간 멈춰서 사용자를 기다립니다. 승인 요청, 질문, 작업 완료 때문입니다. cc-board는 어느 세션이 왜 기다리는지를 터미널 밖에서, 특히 휴대폰에서 보게 하고, 메시지만 있으면 되는 세션에는 거기서 답하게 해 줍니다.
+Claude Code 세션 여러 개(그리고 Codex나 agy 대화)는 저마다 어느 순간 멈춰서 사용자를 기다립니다. 승인 요청, 질문, 작업 완료 때문입니다. Agents on Deck은 어느 세션이 왜 기다리는지를 터미널 밖에서, 특히 휴대폰에서 보게 하고, 메시지만 있으면 되는 세션에는 거기서 답하게 해 줍니다.
 
 하루 사용 예:
 
@@ -96,7 +98,7 @@ tmux 없이도 모든 세션을 볼 수 있습니다. 보내기만 안 됩니다
 
 1. 내려받아 실행합니다. 처음 실행하면 `.env.example`을 `.env`로 복사하고(홈 폴더, 사용자와 그룹 id, 시간대를 채움), 접속 키를 만들고, 컨테이너를 시작합니다.
    ```sh
-   git clone https://github.com/wangyu92/cc-board.git ~/cc-board
+   git clone https://github.com/wangyu92/agents-on-deck.git ~/cc-board
    ~/cc-board/start.sh
    ```
    root가 아니라 `~/.claude`를 가진 사용자로 실행하고, 그 사용자는 `docker` 그룹에 들어 있어야 합니다. macOS와 Docker Desktop에서는 `start.sh`가 안내를 띄우고 멈춥니다.
