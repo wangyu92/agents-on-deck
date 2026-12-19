@@ -937,8 +937,8 @@ async function tickOnce() {
     reopenChat(); followChat(); drawPush(d.push);
     if (chatId) { chatState(d.now); loadChat(); }
     if (d.uiVer) {  // reload when index.html changes on the server
-      if (uiVer === null) uiVer = d.uiVer;
-      else if (d.uiVer !== uiVer && ![...document.querySelectorAll("#chatList audio, #chatList video")].some(x => !x.paused) && !sending && !renId && !(chatId && chatText.value) && !(chatId && (isNew(chatId) || otherIds.has(chatId) && !lastSessions.some(x => x.id === chatId))) && ![shots, reps].some(o => Object.values(o).some(x => x.length))) {
+      if (uiVer === null) uiVer = d.uiVer;  // not while a chat is scrolled up for reading: it would reopen at the end
+      else if (d.uiVer !== uiVer && ![...document.querySelectorAll("#chatList audio, #chatList video")].some(x => !x.paused) && !sending && !renId && !(chatId && chatText.value) && !(chatId && !nearBottom()) && !(chatId && (isNew(chatId) || otherIds.has(chatId) && !lastSessions.some(x => x.id === chatId))) && ![shots, reps].some(o => Object.values(o).some(x => x.length))) {
         try { if (chatId) sessionStorage.setItem("ccb-reopen", chatId); } catch (e) {}
         location.reload(); return;
       }
