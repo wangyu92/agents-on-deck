@@ -1,6 +1,6 @@
 # cc-board (한국어)
 
-Claude Code 세션 여러 개를 태블릿 한 화면에서 보는 상태판입니다. 사용자의 응답을 기다리는 세션, 방금 작업을 마친 세션, 작업 중인 세션을 카드로 나눠 보여 주고, 확인이 필요한 세션이 생기면 소리로 알립니다.
+한 기기에서 돌아가는 코딩 에이전트를 한 화면에서 보는 직접 설치형 상태판입니다. Claude Code 세션, Codex 대화, Antigravity CLI(agy) 대화를 에이전트마다 탭으로 나눠 보여 줍니다. 사용자의 응답을 기다리는 세션, 방금 작업을 마친 세션, 작업 중인 세션을 카드로 나누고, 확인이 필요하거나 작업이 끝나면 소리와 푸시 알림으로 알립니다. 휴대폰, 태블릿, 브라우저에서 대화를 읽고, 메시지와 사진과 파일을 보내고, 작업을 멈추고, 새 Codex와 agy 대화를 시작하고, Claude, ChatGPT, agy 앱의 그 세션으로 바로 넘어갈 수 있습니다.
 
 English: [README.md](README.md)
 
@@ -17,13 +17,14 @@ English: [README.md](README.md)
 - 카드의 Claude 버튼을 누르면 그 세션을 claude.ai/code나 Claude 앱에서 엽니다(원격 세션일 때).
 - 카드를 누르면 그 세션의 흐름을 보여 줍니다. 요청 하나마다 "요청"과 "결과" 두 줄로 요약하고(최근 40개, 요약 기능이 켜져 있을 때), "원문" 버튼을 누르면 메시지(요청, 응답, 도구 호출)를 그대로 봅니다. 위로 올리면 이전 메시지를 더 불러옵니다. 요약은 요청마다 한 번 Claude API를 부르고 결과를 `~/.cache/cc-board/flows.json`에 저장합니다. 작업 중인 요청은 끝난 뒤 요약합니다. 서버가 살아 있는 세션들의 요청을 미리 요약해 두므로(20초마다 새 요청 확인), 대화 창을 열면 요약이 대부분 준비되어 있습니다. `CCB_SEND`를 켜면 원문 화면에서 세션에 메시지를 보낼 수도 있습니다(아래). 메시지 전문이 보이므로 접속 키를 꼭 켜 둡니다.
 - Codex 대화(`~/.codex`가 있을 때)는 제목 자리의 Claude 옆 Codex 탭에 따로 보여 줍니다. 다른 탭에는 확인이 필요하거나 방금 끝난 세션 수가 붙습니다. Codex 탭에는 Codex의 5시간, 주간 한도가 나옵니다. Codex가 자기 기록 파일에 마지막으로 남긴 사용량이라 Codex를 쓸 때 갱신됩니다.
-- Antigravity CLI(agy) 대화(`~/.gemini/antigravity-cli`가 있을 때)도 같은 방식으로 agy 탭에 보여 줍니다(보기 전용). TUI에서 쓰거나 웹, 폰에서 보낸 대화만 넣고 `agy -p` 실행은 뺍니다. agy 탭에는 Gemini 모델의 5시간, 주간 한도가 나옵니다. agy 대화가 상태판에 있는 동안 서버가 10분마다 tmux로 호스트에서 `agy usage --json`을 실행해 가져옵니다. 작업 중인지 끝났는지, 마지막 요청과 답, 모델, effort, context %, 토큰, 실행 중인 서브에이전트 수가 나옵니다. 흐름과 원문도 Claude 세션처럼 열리지만 보기만 합니다(입력칸과 사이드 채팅 없음). `codex exec` 실행은 보여 주지 않습니다.
+- Antigravity CLI(agy) 대화(`~/.gemini/antigravity-cli`가 있을 때)도 같은 방식으로 agy 탭에 보여 줍니다. TUI에서 쓰거나 웹, 폰, 상태판에서 보낸 대화를 넣고 `agy -p` 실행은 뺍니다. agy 탭에는 Gemini 모델의 5시간, 주간 한도가 나옵니다. agy 대화가 상태판에 있는 동안 서버가 10분마다 tmux로 호스트에서 `agy usage --json`을 실행해 가져옵니다.
+- Codex와 agy 카드: 작업 중인지 끝났는지, 마지막 요청과 답, 모델, effort, context %, 토큰, 실행 중인 서브에이전트 수가 나옵니다. 흐름과 원문도 Claude 세션처럼 열리고, 보내기를 켜면 메시지도 보낼 수 있습니다("메시지 보내기" 참고). `codex exec` 실행은 보여 주지 않습니다.
 - 긴 메시지(4KB 넘음)는 키보드로 붙여 넣을 때처럼 한 덩어리로 붙여 넣어 보냅니다. 메시지 하나는 10만 자까지 됩니다.
 - 글자 크기는 고정이고, 세션이 한 화면에 다 들어가지 않으면 세로로 스크롤합니다. 기기가 다크 모드면 색만 어둡게 바꿉니다.
 
 ## 필요한 것
 
-- Claude Code를 쓰는 Linux 기기와 Docker(compose v2). 상태판은 Claude Code 세션과 같은 기기에서 실행해야 합니다.
+- Claude Code, Codex, agy 가운데 하나 이상을 쓰는 Linux 기기와 Docker(compose v2). 상태판은 세션과 같은 기기에서 실행해야 합니다. Claude 세션에 메시지를 보내려면 그 세션이 tmux 안에서 돌아야 합니다.
 - macOS에서 쓰거나 Docker 없이 쓰려면 아래 "Docker 없이 실행"을 봅니다.
 - 요약 기능을 쓰려면 Anthropic API 키(선택).
 
@@ -106,7 +107,7 @@ English: [README.md](README.md)
   - Codex: ChatGPT 앱 원격 제어가 쓰는 Codex app-server 데몬(`codex app-server --managed-daemon`)에 소켓으로 붙습니다. 여기서 시작한 대화는 ChatGPT 앱에도 뜹니다. 턴은 승인 정책 `never`(승인할 사람이 없음)와 기본 샌드박스로 돕니다. Codex가 작업 중일 때 보낸 메시지는 진행 중인 턴에 합쳐집니다. 별도 Codex 프로세스(`codex --no-daemon`, 플러그인)가 쓰고 있는 대화에는 보내지 않습니다. 중단하면 턴은 멈추지만 이미 시작한 명령은 끝까지 돌 수 있습니다.
   - agy: 메시지마다 tmux로 호스트에서 `agy acp`를 실행합니다(`agy_job.py`, `~/.cache/cc-board/agy/`에 복사). 동시에 3개까지이고, 새 대화는 몇 초 뒤에 나타납니다. agy에는 대화별 잠금이 없어서 다른 곳(TUI, 웹)에 열려 있는 대화에는 보내지 않습니다. 둘이 동시에 쓰면 기록이 서로 덮어써집니다. 권한 질문에는 `한 번 허용`으로만 답하고 `항상 허용`은 고르지 않습니다. 중단하면 턴과 그 턴이 띄운 명령이 함께 멈추고, 실패한 메시지는 카드에 오류로 뜹니다.
   - 바깥 링크: 홈 화면에 추가한 앱에서는 상태판 밖으로 나가는 링크(agy 버튼, 답 속 링크)를 앱 안 창이 아니라 기기 브라우저로 엽니다(iOS `x-safari-https://`, 안드로이드 intent). claude.ai와 chatgpt.com 링크는 Claude 앱과 ChatGPT 앱이 받도록 그대로 둡니다.
-  - Codex에서 열기: Codex 데몬이 원격 제어를 켠 채로 돌면(`~/.codex/app-server-daemon/settings.json`의 `remoteControlEnabled`) Codex 카드와 대화 창에 `Codex` 버튼이 생깁니다. 링크는 `https://chatgpt.com/codex/open-app?codex_thread_id=<id>`이고, ChatGPT 앱이 받아서 엽니다(유니버설 링크). 휴대폰이 호스트와 연결(`codex remote-control pair`)되어 있어야 합니다.
+  - Codex에서 열기: Codex 데몬이 원격 제어를 켠 채로 돌면(`~/.codex/app-server-daemon/settings.json`의 `remoteControlEnabled`) Codex 카드와 대화 창에 `Codex` 버튼이 생깁니다. 아이폰과 아이패드에서는 `https://chatgpt.com/codex/open-app?codex_thread_id=<id>`로 연결하고, ChatGPT 앱이 받아서 엽니다(유니버설 링크). 안드로이드 앱은 이 링크를 받지 않아서, 안드로이드에서는 `https://chatgpt.com/codex/remote/thread/<id>?hostId=<environment id>`를 ChatGPT 앱 intent로 보냅니다. environment id(`env_...`, server id 아님)는 서버가 `~/.codex/state_5.sqlite`의 원격 제어 등록 정보에서 읽습니다. 앱이 없으면 웹 페이지가 열립니다. 휴대폰이 호스트와 연결(`codex remote-control pair`)되어 있어야 합니다.
   - agy에서 열기: 호스트에서 `agy remote-control start` 데몬이 돌고 있으면 agy 카드와 대화 창에 `agy` 버튼이 생겨 그 대화를 antigravity.google.com에서 엽니다. 인스턴스 ID는 서버가 데몬 로그에서 읽습니다. 데몬은 웹에서 연 대화의 presence 잠금만 잡고 있으므로, 그 잠금만으로는 보내기를 막지 않습니다.
 - 복사: 원문과 사이드 화면의 메시지마다 시각 옆에 복사 버튼이 있습니다. 답은 마크다운 원문 그대로, 보낸 메시지는 화면에 보이는 글을 복사합니다.
 - 답글: 원문 화면에서 글을 선택하면 그 아래에 `답글 달기` 버튼이 나옵니다. 누르면 인용한 글 바로 아래에 답글 칸이 생기고, 여러 개를 모아 메시지와 함께 한 번에 보냅니다. 클로드 앱이 답글을 보내는 형식(`<!-- reply N -->`와 `> ` 인용)과 같습니다.
