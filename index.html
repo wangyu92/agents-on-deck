@@ -43,6 +43,16 @@ h1.tabbed > span[data-t] { display:none; }
 .lim { min-width:0; word-break:keep-all; overflow-wrap:anywhere; }  /* "초기화" wraps whole, not as a lone 화 */
 .lim .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:3px; }
 .lim .bar i { display:block; height:100%; background:var(--ok); }
+#limits { display:flex; flex-direction:column; align-items:stretch; gap:10px; }
+#limits .usage, #limits .hw { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px 16px; align-items:end; align-content:start; }
+#limits .usage { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 12px 9px; }  /* this tab's usage */
+#limits .usage .lim { font-size:13px; color:var(--text); }
+@media (max-width:699px) { #limits .usage .lim > div:first-child { min-height:2.7em; } }  /* two lines kept for the label, so a long one does not move what is below */
+#limits .usage .wide { grid-column:1 / -1; color:var(--sub); font-size:12px; }
+#limits .usage .wide.dim, #limits .lim.none { color:var(--dim); }
+#limits .hw { padding:0 2px; }  /* the machine: plainer, thinner bars. Fixed column counts: auto-fill inside this column box is measured as one column and leaves a gap */
+@media (min-width:700px) { #limits .hw { grid-template-columns:repeat(4, minmax(0, 1fr)); } }
+#limits .hw .bar { height:4px; }
 .tools { display:flex; gap:6px; }
 .tools button { font:inherit; font-size:12px; color:var(--sub); background:var(--card); border:1px solid var(--line);
   border-radius:8px; padding:4px 8px; }
@@ -992,10 +1002,16 @@ async function tickOnce() {
     const counts = document.getElementById("counts"); counts.textContent = "";
     [["ask", T.pills[0], ask.length], ["done", T.pills[1], done.length], ["busy", T.pills[2], busy.length], ["busy", T.pills[3], V.reduce((n, s) => n + agentsOf(s), 0)], ["", T.pills[4], V.length]]
       .forEach(([c, l, n]) => { const p = el("span", "pill " + (n ? c : "zero")); p.append(l + " "); p.append(el("b", "", String(n))); counts.append(p); });
-    const lim = document.getElementById("limits"); lim.textContent = "";
+    // Two groups: the tab's own usage (a box with the same slots on every tab, so nothing jumps when the tab changes),
+    // and the machine (memory, CPU, disk, API balance), which stays put below it
+    const top = document.getElementById("limits"); top.textContent = "";
+    const use = el("div", "usage"), lim = el("div", "hw");
+    top.append(use, lim);
     const L = d.limits || {};
     const CL = boardTab === "claude" ? L : (d.otherLimits || {})[boardTab] || {};  // Codex and agy limits come from their own records
-    [limitBar(T.lim5, CL.five_hour, 5), limitBar(T.lim7, CL.seven_day, 168)].forEach(x => x && lim.append(x));
+    const none = label => { const n = el("div", "lim none"), b = el("div", "bar"); n.append(el("div", "", label + " —"), b); return n; };  // not recorded yet: an empty slot keeps the layout
+    use.append(limitBar(T.lim5, CL.five_hour, 5) || none(T.lim5), limitBar(T.lim7, CL.seven_day, 168) || none(T.lim7));
+    use.append(el("div", "lim wide" + (boardTab === "claude" && Array.isArray(d.tokensToday) ? "" : " dim"), T.today + (boardTab === "claude" && Array.isArray(d.tokensToday) ? tokText(d.tokensToday) : T.tokens("—", "—"))));
     if (d.mem) {  // host memory: sessions slow down or die when it fills up
       const m = el("div", "lim");
       m.append(el("div", "", T.mem(d.mem.pct, d.mem.swapPct)));
@@ -1017,10 +1033,9 @@ async function tickOnce() {
       if (d.disk.pct >= 90) i.style.background = "var(--ask)"; else if (d.disk.pct >= 80) i.style.background = "var(--done)";
       bar.append(i); m.append(bar); lim.append(m);
     }
-    if (boardTab === "claude" && d.api && typeof d.api.balance === "number") {  // estimated balance of the API key used for summaries
+    if (d.api && typeof d.api.balance === "number") {  // estimated balance of the API key used for summaries (the board's, on every tab)
       lim.append(el("div", "lim", T.api(d.api.balance.toFixed(2), d.api.today.toFixed(2))));
     }
-    if (boardTab === "claude" && Array.isArray(d.tokensToday)) lim.append(el("div", "lim", T.today + tokText(d.tokensToday)));
 
     section("secAsk", T.secAsk, ask, s => card(s, now), "grid");
     section("secDone", T.secDone, done, s => card(s, now), "grid");
