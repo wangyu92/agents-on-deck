@@ -262,8 +262,9 @@ _HOST = [0, None]
 
 
 def host_id():
-    """The id the ChatGPT app knows this machine by (remote control enrollment), cached for a minute. Its Android app
-    opens a thread from chatgpt.com/codex/remote/thread/<thread>?hostId=<this>."""
+    """The id the ChatGPT app knows this machine by: the environment id of its remote control enrollment (env_..., not
+    the server id srv_..., which the app does not take), cached for a minute. Its Android app opens a thread from
+    chatgpt.com/codex/remote/thread/<thread>?hostId=<this>."""
     if time.time() - _HOST[0] > 60:
         _HOST[0], _HOST[1] = time.time(), None
         try:
@@ -271,7 +272,7 @@ def host_id():
             db = os.path.join(os.path.expanduser("~"), ".codex", "state_5.sqlite")
             c = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=2)
             try:
-                r = c.execute("SELECT server_id FROM remote_control_enrollments ORDER BY updated_at DESC LIMIT 1").fetchone()
+                r = c.execute("SELECT environment_id FROM remote_control_enrollments ORDER BY updated_at DESC LIMIT 1").fetchone()
             finally:
                 c.close()
             _HOST[1] = r[0] if r and r[0] else None
