@@ -114,8 +114,8 @@ body { position:fixed; inset:0; overflow-y:auto; -webkit-overflow-scrolling:touc
 @media (max-width:519px) { #chatOpen .lg { display:none; } #chatOpen .sm { display:inline; } }
 /* Chat view: recent messages of one session */
 a.card, a.chip { cursor:pointer; -webkit-user-select:none; user-select:none; }
-.gobtn { position:relative; flex:none; margin-left:auto; font-size:14px; line-height:20px; color:var(--sub); border:1px solid var(--line); border-radius:8px; padding:6px 14px; text-decoration:none; }
-.gobtn::after { content:""; position:absolute; inset:-5px -8px; }  /* a near miss still counts as the button */
+.gobtn { position:relative; flex:none; margin-left:auto; font-size:13px; line-height:18px; color:var(--sub); border:1px solid var(--line); border-radius:7px; padding:4px 11px; text-decoration:none; }
+.gobtn::after { content:""; position:absolute; inset:-8px -10px; }  /* a near miss still counts as the button */
 #chatBack { position:fixed; inset:0; visibility:hidden; opacity:0; z-index:7; background:rgba(0,0,0,.35); transition:opacity .28s ease, visibility 0s .28s; }
 #chatBack.on { visibility:visible; opacity:1; transition:opacity .3s ease, visibility 0s; }
 #chat { position:fixed; left:0; right:0; bottom:0; top:calc(env(safe-area-inset-top) + 24px); display:flex; visibility:hidden; transform:translateY(100%); transition:transform .28s cubic-bezier(.3,0,.8,.15), visibility 0s .28s; flex-direction:column; z-index:8;
