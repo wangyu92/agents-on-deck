@@ -2013,7 +2013,13 @@ function resetChat(keep) {
   loadChat();
 }
 function nearBottom() { return !chatList.querySelector(".rep textarea:focus") && chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 60; }
-function toBottom() { chatList.scrollTop = chatList.scrollHeight; chatDown.className = ""; }
+function toBottom() { if (chatList.scrollHeight - chatList.clientHeight - chatList.scrollTop > 1) chatList.scrollTop = chatList.scrollHeight; chatDown.className = ""; }  // no write when already there: on iOS any write stops a scroll in progress
+// A finger on the list, or a scroll that is still gliding: an update must not pull the list to its end then
+let listTouch = false, listScrollAt = 0;
+chatList.addEventListener("touchstart", () => { listTouch = true; }, {passive: true});
+chatList.addEventListener("touchend", () => { listTouch = false; listScrollAt = Date.now(); }, {passive: true});
+chatList.addEventListener("touchcancel", () => { listTouch = false; }, {passive: true});
+function listTouched() { return listTouch || Date.now() - listScrollAt < 700; }
 function hm(at) { const t = new Date(at); return t.getHours() + ":" + String(t.getMinutes()).padStart(2, "0"); }
 function dayOf(at) { return new Date(at).toLocaleDateString(LANG === "ko" ? "ko-KR" : "en", {month: "long", day: "numeric", weekday: "short"}); }
 
@@ -2021,7 +2027,7 @@ function dayOf(at) { return new Date(at).toLocaleDateString(LANG === "ko" ? "ko-
 // node, so reading position, selected text and opened rows survive an update.
 function drawRows(rows) {
   unstale();
-  const first = !chatList.querySelector("[data-k]"), bottom = first || nearBottom(), top = chatList.getBoundingClientRect().top;
+  const first = !chatList.querySelector("[data-k]"), bottom = first || nearBottom() && !listTouched(), top = chatList.getBoundingClientRect().top;
   const old = new Map();
   let anchor = null, anchorY = 0;
   for (const n of [...chatList.children]) {
@@ -2030,7 +2036,7 @@ function drawRows(rows) {
   }
   if (!bottom) for (const [k, n] of old) {
     const r = n.getBoundingClientRect();
-    if (r.bottom > top && /^[mt]/.test(k) && rows.some(x => x.k === k)) { anchor = k; anchorY = n.offsetTop; break; }
+    if (r.bottom > top && /^[mtqaewp]/.test(k) && rows.some(x => x.k === k)) { anchor = k; anchorY = n.offsetTop; break; }  // messages, flow turns, side questions and answers
   }
   const lastKey = chatList.lastElementChild ? chatList.lastElementChild.dataset.k : null;
   let at = chatList.firstChild, anchorNode = null;
@@ -2250,8 +2256,8 @@ function older() {
   loadChat();
 }
 let msgBottom = true;  // the list was at its end when last scrolled: a status line above the box must not hide the last row
-new MutationObserver(() => { if (msgBottom && chatId) toBottom(); }).observe(chatMsg, {childList: true, characterData: true, subtree: true});
-chatList.addEventListener("scroll", () => { msgBottom = nearBottom(); if (quoteBtn.classList.contains("on")) placeQuote(); if (nearBottom()) chatDown.className = ""; else if (!chatDown.classList.contains("on")) chatDown.className = "on"; older(); }, {passive: true});
+new MutationObserver(() => { if (msgBottom && chatId && !listTouched()) toBottom(); }).observe(chatMsg, {childList: true, characterData: true, subtree: true});
+chatList.addEventListener("scroll", () => { if (!listTouch && Date.now() - listScrollAt < 700) listScrollAt = Date.now(); msgBottom = nearBottom(); if (quoteBtn.classList.contains("on")) placeQuote(); if (nearBottom()) chatDown.className = ""; else if (!chatDown.classList.contains("on")) chatDown.className = "on"; older(); }, {passive: true});
 chatList.addEventListener("click", e => { const t = e.target.closest(".msg.tool"); if (t) t.classList.toggle("open"); });
 chatDown.onclick = () => {  // glide down; from far away, jump most of the way first
   if (calm.matches) return toBottom();
