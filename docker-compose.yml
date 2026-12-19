@@ -1,7 +1,7 @@
 # cc-board container. Values come from .env (created by the first ./start.sh run).
-# Linux only: host pid lets the server check whether session processes are alive,
-# and host networking lets it bind to localhost. On macOS Docker Desktop every session
-# would look dead, so run `python3 server.py` directly there (see README).
+# Linux Docker Engine only: host pid lets the server check whether session processes are alive,
+# and host networking lets it bind to localhost. Docker Desktop (macOS, Windows, Linux) runs
+# containers in a VM where every session would look dead, so run `python3 server.py` directly there (see README).
 services:
   cc-board:
     build: .
@@ -21,7 +21,13 @@ services:
       CCB_NEW_CWD: ${CCB_NEW_CWD:-}
       CCB_NEW_CMD: ${CCB_NEW_CMD:-}
       CCB_NEW_TMUX: ${CCB_NEW_TMUX:-}
+      CCB_NEW_LAYOUT: ${CCB_NEW_LAYOUT:-window}
+      CCB_AGY_BIN: ${CCB_AGY_BIN:-}
+      # Set by start.sh: 0 when the agy folder below is only the empty placeholder
+      CCB_HAS_AGY: ${CCB_HAS_AGY:-0}
       CCB_LANG: ${CCB_LANG:-en}
+      CCB_SUMMARY: ${CCB_SUMMARY:-auto}
+      CCB_SUMMARY_PREWARM: ${CCB_SUMMARY_PREWARM:-off}
       CCB_SUMMARY_MODEL: ${CCB_SUMMARY_MODEL:-}
       CCB_DONE_MIN: ${CCB_DONE_MIN:-120}
       CCB_OLD_HOURS: ${CCB_OLD_HOURS:-24}

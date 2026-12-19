@@ -24,9 +24,12 @@ SUM = None
 
 
 def _load_summarizer():
-    """Summaries are on only when the anthropic SDK and an API key are present.
+    """Summaries are on only when the anthropic SDK and an API key are present and CCB_SUMMARY is not off.
     Importing the SDK is slow on some machines, so the server starts first and this runs in the background."""
     global SUM
+    if SUMMARY_MODE == "off":
+        print("summarizer off: CCB_SUMMARY=off", flush=True)
+        return
     try:
         import summarizer
         SUM = summarizer.Summarizer(LANG)
@@ -79,7 +82,21 @@ PUSH_DONE_MIN = _num("CCB_PUSH_DONE_MIN", 1)  # notify about a finished turn onl
 AGENT_STALE_MIN = _num("CCB_AGENT_STALE_MIN", 30)  # a subagent with no activity this long counts as finished
 DONE_MS = DONE_MIN * 60 * 1000
 NEW_CWD = os.environ.get("CCB_NEW_CWD", "").strip() or HOME  # where new Codex and agy chats from the board work
-CONFIG = json.dumps({"newDir": os.path.basename(NEW_CWD.rstrip("/")) or NEW_CWD, "send": os.environ.get("CCB_SEND", "off").strip().lower() != "off", "doneMin": DONE_MIN, "oldHours": OLD_HOURS, "remindMin": REMIND_MIN, "pollSec": POLL_SEC})
+# Message box in the chat view: types text into a session's tmux pane. off (default) | local (only direct connections,
+# not through a reverse proxy) | on (anyone with the key). The session acts on the text, so keep it off unless needed.
+SEND_MODE = os.environ.get("CCB_SEND", "off").strip().lower()
+if SEND_MODE not in ("off", "local", "on"):
+    sys.exit("CCB_SEND must be off, local, or on (got %r)" % SEND_MODE)
+if SEND_MODE != "off" and not os.path.isdir("/proc/self"):  # sessions, tmux sockets and agy are all found through /proc
+    print("send disabled: no /proc", flush=True)
+    SEND_MODE = "off"
+# Summaries: auto (default) when ~/.config/anthropic/api_key exists, on (ANTHROPIC_API_KEY also counts), off
+SUMMARY_MODE = os.environ.get("CCB_SUMMARY", "").strip().lower() or "auto"
+if SUMMARY_MODE not in ("auto", "on", "off"):
+    sys.exit("CCB_SUMMARY must be auto, on, or off (got %r)" % SUMMARY_MODE)
+# on: summarize every finished turn of every live session ahead of time (paid calls for chats nobody opens)
+PREWARM = os.environ.get("CCB_SUMMARY_PREWARM", "off").strip().lower() == "on"
+CONFIG = json.dumps({"newDir": os.path.basename(NEW_CWD.rstrip("/")) or NEW_CWD, "send": SEND_MODE != "off", "doneMin": DONE_MIN, "oldHours": OLD_HOURS, "remindMin": REMIND_MIN, "pollSec": POLL_SEC})
 PORT = int(os.environ.get("CCB_PORT", "8791"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = {
@@ -103,11 +120,6 @@ STATIC = {
 AUTH_MODE = os.environ.get("CCB_AUTH", "always").strip().lower()
 if AUTH_MODE not in ("always", "local", "off"):
     sys.exit("CCB_AUTH must be always, local, or off (got %r)" % AUTH_MODE)
-# Message box in the chat view: types text into a session's tmux pane. off (default) | local (only direct connections,
-# not through a reverse proxy) | on (anyone with the key). The session acts on the text, so keep it off unless needed.
-SEND_MODE = os.environ.get("CCB_SEND", "off").strip().lower()
-if SEND_MODE not in ("off", "local", "on"):
-    sys.exit("CCB_SEND must be off, local, or on (got %r)" % SEND_MODE)
 KEY_FILE = os.path.join(HOME, ".config", "cc-board", "key")
 FAIL_MAX, FAIL_WIN, BLOCK_SEC = 10, 600, 900
 _fails = {}    # ip -> [failure times]
@@ -449,6 +461,11 @@ def _other(sid):
 _AGY_AT = [0.0]
 
 
+def _agy_bin():
+    """Shell text for the agy binary on the host: CCB_AGY_BIN, else whatever the tmux server's PATH finds (may be empty)."""
+    return shlex.quote(agyctl.BIN) if agyctl.BIN else "$(command -v agy)"
+
+
 def _agy_usage():
     """Run `agy usage --json` on the host every 10 minutes while agy threads are on the board. It needs agy's own
     sign-in, which the container does not have, so it runs through tmux like the side chat."""
@@ -459,8 +476,8 @@ def _agy_usage():
     if not tmux:
         return
     d = shlex.quote(agy.SCRATCH)
-    cmd = ('mkdir -p %s && A=$(command -v agy || echo "$HOME/bin/agy") && TMPDIR=%s timeout 60 "$A" usage --json '
-           '> %s/usage.tmp 2>/dev/null && mv %s/usage.tmp %s/usage.json' % (d, d, d, d, d))
+    cmd = ('mkdir -p %s && A=%s && [ -n "$A" ] && TMPDIR=%s timeout 60 "$A" usage --json '
+           '> %s/usage.tmp 2>/dev/null && mv %s/usage.tmp %s/usage.json' % (d, _agy_bin(), d, d, d, d))
     try:
         tmux("run-shell", "-b", "-c", HOME, cmd)
     except (subprocess.SubprocessError, OSError) as e:
@@ -473,15 +490,15 @@ _EFF_RE = re.compile(r"^(.*)-(none|low|medium|high|xhigh|max)$")
 
 def _agy_models_refresh():
     """`agy models` on the host every 6 hours, for the model menu of agy chats (jobs also save the list they see)."""
-    if not os.path.isdir(agy.CONV) or time.time() - _MODELS_AT[1] < 6 * 3600:
+    if not agy.installed() or time.time() - _MODELS_AT[1] < 6 * 3600:
         return
     _MODELS_AT[1] = time.time()
     tmux, _ = _side_runner(None)
     if not tmux:
         return
     d = shlex.quote(agy.SCRATCH)
-    cmd = ('mkdir -p %s && A=$(command -v agy || echo "$HOME/bin/agy") && TMPDIR=%s timeout 60 "$A" models '
-           '> %s/models.tmp 2>/dev/null && mv %s/models.tmp %s/models.txt' % (d, d, d, d, d))
+    cmd = ('mkdir -p %s && A=%s && [ -n "$A" ] && TMPDIR=%s timeout 60 "$A" models '
+           '> %s/models.tmp 2>/dev/null && mv %s/models.tmp %s/models.txt' % (d, _agy_bin(), d, d, d, d))
     try:
         tmux("run-shell", "-b", "-c", HOME, cmd)
     except (subprocess.SubprocessError, OSError) as e:
@@ -1060,8 +1077,8 @@ OTHER_MAX = 100000
 
 def _host_runner(cwd, cmd):
     tmux, _ = _side_runner(None)
-    if not tmux:
-        raise agyctl.AgyError("notmux")
+    if not tmux:  # agy jobs reach the host through the tmux server of a Claude session
+        raise agyctl.AgyError("nohostrunner")
     tmux("run-shell", "-b", "-c", cwd if os.path.isdir(cwd) else HOME, cmd)
 
 
@@ -1089,6 +1106,8 @@ def other_send(sid, text, pics, model=None, effort=None):
         if sid == "new:codex":
             return 200, json.dumps({"id": codexctl.start(text, NEW_CWD, model=m, effort=e, images=images)})
         if sid == "new:agy":
+            if not agy.installed():
+                raise agyctl.AgyError("agynobin")
             return 200, json.dumps({"id": agyctl.start(_host_runner, text, NEW_CWD, model=m, images=images)})
         mod, _ = _other(sid)
         if mod is codex:
@@ -1367,22 +1386,29 @@ def send_text(sid, text, pics=()):
     return 200, "sent"
 
 
-# New Claude chats from the board: a new tmux pane next to the running sessions, Claude Code started in it with
+# New Claude chats from the board: a new tmux window (or a split, CCB_NEW_LAYOUT) beside the running sessions, Claude Code started in it with
 # CCB_NEW_CMD (typed into the pane's shell, so the user's aliases apply), then the first message typed in as usual.
 # It needs a live session in tmux: that is how this container reaches the host's tmux server.
 NEW_CMD = os.environ.get("CCB_NEW_CMD", "").strip() or "claude"
 NEW_TMUX = os.environ.get("CCB_NEW_TMUX", "").strip()  # tmux session for new panes; default: the one most sessions run in
+# window (default): each new chat gets its own tmux window. split: a last window with one pane is split instead.
+NEW_LAYOUT = os.environ.get("CCB_NEW_LAYOUT", "").strip().lower() or "window"
+if NEW_LAYOUT not in ("window", "split"):
+    sys.exit("CCB_NEW_LAYOUT must be window or split (got %r)" % NEW_LAYOUT)
 NEW_WAIT = 45
 _NEW_LOCK = threading.Lock()
 
 
 def _new_place(tmux):
-    """(tmux command, target) for the new pane: a window with one pane is split, otherwise a new window opens."""
+    """(tmux command, target) for the new pane: a new window, or with CCB_NEW_LAYOUT=split the last window split when it
+    has one pane."""
     names = [str(x.get("tmux") or "").split(":")[0] for x in map(_load, glob.glob(os.path.join(SESS_DIR, "*.json")))
              if x and isinstance(x.get("pid"), int) and x.get("tmux") and alive(x["pid"])]
     sess = NEW_TMUX or (max(set(names), key=names.count) if names else "")
     if not sess:
         raise ValueError("no tmux session")
+    if NEW_LAYOUT == "window":
+        return ["new-window", "-d", "-t", "=" + sess + ":"]
     wins = [ln.split() for ln in tmux("list-windows", "-t", "=" + sess, "-F", "#{window_index} #{window_id} #{window_panes}").split("\n") if ln.strip()]
     last = max(wins, key=lambda w: int(w[0])) if wins else None
     if last and last[2] == "1":
@@ -1422,13 +1448,13 @@ def claude_new(text, pics):
                     continue
                 screen = tmux("capture-pane", "-p", "-t", pane).split("\n")
                 if any(x.startswith(_EDGE) for x in screen):
-                    raise ValueError("dialog")  # such as "trust this folder?": the message would answer it
+                    raise ValueError("newdialog")  # such as "trust this folder?": the message would answer it
                 # Claude Code's input box: the prompt row between two rules (a shell prompt may use the same sign)
                 if any(x.startswith("\u276f") and 0 < i < len(screen) - 1 and screen[i - 1].startswith("\u2500\u2500\u2500") and screen[i + 1].startswith("\u2500\u2500\u2500")
                        for i, x in enumerate(screen)):
                     break
             else:
-                raise ValueError("no input box" if sid else "no session")
+                raise ValueError("noinput" if sid else "nosession")
         except (subprocess.SubprocessError, OSError, ValueError) as e:
             print("new claude:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
             if pane and re.fullmatch(r"%\d+", pane):
@@ -1436,7 +1462,8 @@ def claude_new(text, pics):
                     tmux("kill-pane", "-t", pane)  # only the pane made here
                 except (subprocess.SubprocessError, OSError):
                     pass
-            return 500, "nostart"
+            word = str(e) if isinstance(e, ValueError) else ""
+            return 500, word if word in ("newdialog", "nosession", "noinput") else "tmux"
         time.sleep(0.5)
         code, msg = send_text(sid, text, pics)
         _SNAP[0] = 0.0
@@ -1775,15 +1802,33 @@ def plan_limits(saved):
     return out or None
 
 
+_OPT_ERR = {}  # part name -> last error printed, so a part that keeps failing logs once, not every poll
+
+
+def _opt(name, fn, default=None):
+    """An optional part of the snapshot: its failure leaves that part empty instead of failing the whole board."""
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001 - the cards still show without it
+        if _OPT_ERR.get(name) != repr(e)[:200]:
+            _OPT_ERR[name] = repr(e)[:200]
+            print(name + ":", _OPT_ERR[name], flush=True)
+        return default
+
+
 def snapshot():
-    out, limits = [], plan_limits(_load(f) for f in glob.glob(os.path.join(SL_DIR, "*.json")))
-    for f in glob.glob(os.path.join(SESS_DIR, "*.json")):
+    saved = [_load(f) for f in glob.glob(os.path.join(SL_DIR, "*.json"))]
+    out, limits = [], plan_limits(saved)
+    files = glob.glob(os.path.join(SESS_DIR, "*.json"))
+    n_alive = 0
+    for f in files:
         d = _load(f)
         if not d:
             continue
         pid = d.get("pid")
         if not isinstance(pid, int) or not alive(pid):
             continue
+        n_alive += 1
         sid = d.get("sessionId", "")
         if sid in _SIDE_IDS:  # a side question being answered
             continue
@@ -1829,9 +1874,9 @@ def snapshot():
         for k in [k for k in s if k.startswith("_")]:  # never send raw text to the screen
             del s[k]
         out.append(s)
-    _agy_usage()
-    _agy_models_refresh()
-    for t in _codex():  # Codex and agy threads: read from their own files, shown but not driven from here
+    _opt("agy usage", _agy_usage)
+    _opt("agy models", _agy_models_refresh)
+    for t in _opt("threads", _codex, []):  # Codex and agy threads: read from their own files, shown but not driven from here
         s = dict(t["info"], id=t["id"], agent=t["agent"], pid=None, tmux=None, bridge=None, waitingFor=None)
         if SUM and _wants_summary(s):
             s["aiSummary"] = SUM.get(t["id"], s.get("_fullPrompt") or "", s.get("_fullText") or "")
@@ -1842,7 +1887,20 @@ def snapshot():
         ui_ver = int(os.path.getmtime(os.path.join(HERE, "index.html")))
     except OSError:
         ui_ver = None
-    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _other_limits(), "agentModels": agent_models(), "agyRemote": _agy_remote(), "codexRemote": codexctl.remote_enabled(), "codexHost": codexctl.host_id(), "newChat": [a for a, ok in (("claude", _side_runner(None)[0] is not None), ("codex", codexctl.available()), ("agy", os.path.isdir(agy.CONV))) if ok], "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
+    runner = _opt("tmux", lambda: _side_runner(None)[0] is not None, False)
+    daemon = _opt("codex daemon", codexctl.available, False)
+    agy_runner = runner and _opt("agy", agy.installed, False)
+    # why a part of the board is empty, for the page to explain (other files in SL_DIR lack session_id)
+    diag = {"sessDir": os.path.isdir(SESS_DIR), "sessFiles": len(files), "alive": n_alive,
+            "statusline": sum(isinstance(x, dict) and "session_id" in x for x in saved), "tmux": runner}
+    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _opt("limits", _other_limits, {}),
+            "agentModels": _opt("models", agent_models, {}), "agyRemote": _agy_remote(),
+            "codexRemote": _opt("codex remote", codexctl.remote_enabled, False), "codexHost": _opt("codex host", codexctl.host_id),
+            "codexDaemon": daemon, "agyRunner": agy_runner, "diag": diag,
+            "newChat": [a for a, ok in (("claude", runner), ("codex", daemon), ("agy", agy_runner)) if ok], "sessions": out,
+            "uiVer": ui_ver, "api": _opt("api", api_money), "sec": _opt("sec", sec_summary), "mem": _opt("mem", nas_memory),
+            "cpu": _opt("cpu", nas_cpu), "disk": _opt("disk", host_disk), "tokensToday": _opt("tokens", TOK.today),
+            "push": PUSH.public if PUSH else None}
 
 
 _SNAP_LOCK = threading.Lock()
@@ -2144,7 +2202,8 @@ if __name__ == "__main__":
     print("cc-board on http://%s:%d (auth=%s, lang=%s, send=%s)" % (HOST, PORT, AUTH_MODE, LANG, SEND_MODE), flush=True)
     threading.Thread(target=_load_summarizer, daemon=True).start()
     threading.Thread(target=_load_push, daemon=True).start()
-    threading.Thread(target=_prewarm_flows, daemon=True).start()
+    if PREWARM:
+        threading.Thread(target=_prewarm_flows, daemon=True).start()
     threading.Thread(target=_clean_pictures, daemon=True).start()
     try:
         agyctl.install(os.path.join(HERE, "agy_job.py"))

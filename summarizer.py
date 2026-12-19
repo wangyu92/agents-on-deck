@@ -1,7 +1,9 @@
 """Summarize the last reply of a session in one line with the Claude API.
 
-- The key is read from CCB_ANTHROPIC_KEY_FILE (default ~/.config/anthropic/api_key), or ANTHROPIC_API_KEY if that file is missing.
-  Without either, the board runs without summaries. Summarizing sends the last prompt and reply to the Anthropic API and costs credits.
+- The key is read from CCB_ANTHROPIC_KEY_FILE (default ~/.config/anthropic/api_key). The ANTHROPIC_API_KEY variable is used
+  only with CCB_SUMMARY=on, so a key exported for other tools does not turn on paid summaries by itself.
+  Without a key, or with CCB_SUMMARY=off, the board runs without summaries. Summarizing sends the last prompt and reply
+  to the Anthropic API and costs credits.
 - Each reply is summarized once. Results go to ~/.cache/cc-board/summaries.json, so a restart does not call the API again.
 - Each call and its token counts are logged as one line in ~/.cache/cc-board/summary.log.
 """
@@ -15,7 +17,8 @@ WS_FILE = os.path.join(os.path.dirname(KEY_FILE), "workspace_id")  # optional: s
 CACHE_DIR = os.path.join(HOME, ".cache", "cc-board")
 CACHE = os.path.join(CACHE_DIR, "summaries.json")
 LOG = os.path.join(CACHE_DIR, "summary.log")
-MODEL = os.environ.get("CCB_SUMMARY_MODEL") or "claude-opus-5-5"
+MODEL = os.environ.get("CCB_SUMMARY_MODEL") or "claude-haiku-5-5"
+MODE = os.environ.get("CCB_SUMMARY", "").strip().lower() or "auto"  # auto | on | off, checked by the server
 
 SYSTEM_KO = """너는 Claude Code 세션 상태판의 카드 문구를 쓴다. 사용자가 보낸 마지막 요청과 Claude의 마지막 응답을 받아, 상태판 카드에 넣을 요약 한 문장을 쓴다.
 
@@ -80,9 +83,9 @@ class Summarizer:
             with open(KEY_FILE, encoding="utf-8") as fh:
                 key = fh.read().strip()
         except OSError:
-            key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+            key = os.environ.get("ANTHROPIC_API_KEY", "").strip() if MODE == "on" else ""
         if not key:
-            raise RuntimeError("no API key (%s or ANTHROPIC_API_KEY)" % KEY_FILE)
+            raise RuntimeError("no API key (%s%s)" % (KEY_FILE, " or ANTHROPIC_API_KEY" if MODE == "on" else ""))
         self.client = make_client(key)
         self.lock = threading.Lock()
         self.cache = {}

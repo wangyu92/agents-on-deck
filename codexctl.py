@@ -21,7 +21,11 @@ class CodexError(Exception):
 
 
 def _daemon_pid():
-    for p in os.listdir("/proc"):
+    try:
+        procs = os.listdir("/proc")
+    except OSError:  # no /proc (macOS): no daemon this board can reach
+        return None
+    for p in procs:
         if not p.isdigit():
             continue
         try:
@@ -245,7 +249,7 @@ def available():
     try:
         _socket_path()
         return True
-    except CodexError:
+    except (CodexError, OSError):
         return False
 
 

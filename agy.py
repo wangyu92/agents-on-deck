@@ -21,6 +21,8 @@ META = os.path.join(ROOT, "cache", "conversation_metadata.json")  # titles: conv
 SCRATCH = os.path.join(os.path.expanduser("~"), ".cache", "cc-board", "agy")
 USAGE = os.path.join(SCRATCH, "usage.json")  # `agy usage --json`, written by the server through tmux on the host
 STALE = 15 * 60
+# start.sh sets 0 when agy is not installed: Docker then mounts an empty folder at CONV, so the folder alone proves nothing
+HAS_AGY = os.environ.get("CCB_HAS_AGY", "").strip() != "0"
 WEB_SOURCE = 1  # trajectory_meta.source of conversations from the web or phone remote (17: the CLI, TUI or -p)
 
 # Step types and states seen in agy 1.5.x
@@ -279,11 +281,15 @@ def _state(cid, mt):
     return parsed
 
 
+def installed():
+    return HAS_AGY and os.path.isdir(CONV)
+
+
 def threads(hours):
     """Conversations written to in the last `hours`, as {"id", "path", "info"} like codex.threads."""
     now, out = time.time(), []
     with _LOCK:
-        if not os.path.isdir(CONV):
+        if not installed():
             return []
         titles = _titles()
         seen = set()

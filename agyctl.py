@@ -17,6 +17,8 @@ CONV_RE = re.compile(r"^[0-9a-f-]{36}$")
 MAX_JOBS = 3  # each one holds an agy process of about 300 MB
 KEEP = 24 * 3600
 STUCK = 6 * 3600  # a job still running after this is stopped
+# agy on the host; empty means the tmux server's PATH. The job runs on the host, so it gets this through its folder.
+BIN = os.path.expanduser(os.environ.get("CCB_AGY_BIN", "").strip())
 
 _lock = threading.Lock()
 
@@ -188,7 +190,7 @@ def _run(runner, cwd, text, conv=None, model=None, images=()):
             raise AgyError("agyopen")
         d = os.path.join(JOBS, time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8])
         os.makedirs(d)
-        for name, value in (("prompt", text), ("cwd", cwd), ("conv", conv or ""), ("model", model or ""), ("images", "\n".join(images)), ("started", str(time.time()))):
+        for name, value in (("prompt", text), ("cwd", cwd), ("conv", conv or ""), ("model", model or ""), ("images", "\n".join(images)), ("bin", BIN), ("started", str(time.time()))):
             fd = os.open(os.path.join(d, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(value)
@@ -214,9 +216,10 @@ def start(runner, text, cwd, wait=40, model=None, images=()):
         code = _read(os.path.join(d, "code"))
         if code:
             try:
-                raise AgyError("agyfail:" + str(json.loads(code).get("error") or "")[:120])
+                err = str(json.loads(code).get("error") or "")
             except ValueError:
                 raise AgyError("agyfail")
+            raise AgyError(err if err == "agynobin" else "agyfail:" + err[:120])
         time.sleep(0.3)
     pid = _read(os.path.join(d, "pid"))  # too slow: stop it, so "not sent" stays true and a retry makes no twin
     if pid and pid.isdigit() and _alive(int(pid)):

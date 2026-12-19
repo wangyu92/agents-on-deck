@@ -3,7 +3,7 @@
     python3 -I agy_job.py <jobdir>
 
 <jobdir> holds what the board wrote: "prompt" (the message), "cwd", "conv" (a conversation id to continue; absent for
-a new conversation), "model" and "images" (picture paths, one a line). This script starts `agy acp` (Agent Client Protocol, JSON-RPC lines on stdin and stdout), opens or
+a new conversation), "model", "images" (picture paths, one a line) and "bin" (the agy binary; empty means PATH). This script starts `agy acp` (Agent Client Protocol, JSON-RPC lines on stdin and stdout), opens or
 resumes the session, sends the prompt and waits for the turn to end. It writes:
     pid    its own pid, so the board can stop the turn with SIGTERM
     id     the conversation id, as soon as it is known (a new session takes about 3 s)
@@ -37,7 +37,7 @@ images = [x for x in (get("images") or "").split("\n") if x.strip()]  # pictures
 cwd = (get("cwd") or "").strip()
 if not os.path.isdir(cwd):  # a workspace that was deleted since: work in the home folder rather than fail
     cwd = os.path.expanduser("~")
-agy = shutil.which("agy") or os.path.expanduser("~/bin/agy")
+agy = shutil.which((get("bin") or "").strip() or "agy")  # None when missing: reported as "agynobin" below
 env = dict(os.environ, TMPDIR=os.environ.get("TMPDIR") or os.path.join(job, "tmp"))
 os.makedirs(env["TMPDIR"], exist_ok=True)
 OPEN_WAIT = 120  # initialize, session/new and session/resume; the prompt itself may take as long as it takes
@@ -117,6 +117,8 @@ def on_term(*_):
 signal.signal(signal.SIGTERM, on_term)
 out = {"stopReason": None, "rc": None, "error": None}
 try:
+    if not agy:
+        raise RuntimeError("agynobin")
     proc = subprocess.Popen([agy, "acp"], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=open(os.path.join(job, "agy.err"), "wb"), env=env)
     threading.Thread(target=reader, daemon=True).start()
