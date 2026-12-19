@@ -422,7 +422,8 @@ def _codex():
                                     t["info"] = dict(t["info"], error=str(err)[:200])
                             if t["id"] in run and t["info"]["status"] != "busy":
                                 t["info"] = dict(t["info"], status="busy", turnStartedAt=t["info"].get("turnStartedAt") or agy._iso(t["info"]["lastWriteAt"] // 1000))
-                    out += [dict(t, agent=name) for t in ts]
+                    hid = _hidden()  # ended from the board, and nothing written since
+                    out += [dict(t, agent=name) for t in ts if hid.get(t["id"], -1) < t["info"]["lastWriteAt"]]
                 except Exception as e:  # keep the board working if their file format changes
                     print(name + ":", repr(e)[:200], flush=True)
             _OTHER[:] = [time.time(), out]
@@ -1132,6 +1133,83 @@ def other_stop(sid):
     return 200, "{}"
 
 
+# Ending a session from the board. Claude: its process gets SIGTERM, as when the terminal closes (the conversation is
+# kept and can be resumed), and the tmux pane goes too when only its shell is left. Codex and agy chats are no process
+# of their own: a turn the board started is stopped and the chat leaves the board until something new is written to it.
+HIDDEN_FILE = os.path.join(SL_DIR, "hidden.json")
+_SHELLS = {"zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh"}
+
+
+def _hidden():
+    d = _load(HIDDEN_FILE)
+    return d if isinstance(d, dict) else {}
+
+
+def _runner(sock):
+    def tmux(*a, data=None):
+        return subprocess.run(["tmux", "-S", sock, *a], input=data, capture_output=True, text=True, timeout=5, check=True).stdout.strip("\n")
+    return tmux
+
+
+def end_session(sid):
+    mod, _ = _other(sid)
+    if mod:
+        try:
+            (codexctl.stop if mod is codex else agyctl.stop)(sid)
+        except Exception as e:  # noqa: BLE001 - nothing of ours running is fine too
+            print("end %s:" % sid[:12], repr(e)[:200], flush=True)
+        t = next((t for t in _codex() if t["id"] == sid), None)
+        h = {k: v for k, v in _hidden().items() if time.time() * 1000 - v < 30 * 86400000}
+        h[sid] = max(int(time.time() * 1000), (t or {}).get("info", {}).get("lastWriteAt") or 0)
+        tmp = HIDDEN_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(h, fh)
+        os.replace(tmp, HIDDEN_FILE)
+        with _OTHER_LOCK:
+            _OTHER[0] = 0
+        _SNAP[0] = 0.0
+        return 200, "ended"
+    d, tmux, pane = _pane(sid)
+    if not d:
+        return 404, "gone"
+    pid = d["pid"]
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as fh:
+            if b"claude" not in fh.read():
+                return 404, "gone"  # the number belongs to another process now
+    except OSError:
+        return 404, "gone"
+    shell = None
+    if tmux:  # the pane's shell outlives Claude and leads to the same tmux server afterwards
+        try:
+            sp = int(tmux("display-message", "-p", "-t", pane, "#{pane_pid}"))
+            shell = (_tmux_socket(sp), sp) if sp != pid else None
+        except (subprocess.SubprocessError, OSError, ValueError):
+            shell = None
+    try:
+        os.kill(pid, 15)
+    except ProcessLookupError:
+        pass
+    except OSError as e:
+        print("end:", repr(e)[:200], flush=True)
+        return 500, "noend"
+    end = time.time() + 10
+    while alive(pid) and time.time() < end:
+        time.sleep(0.2)
+    if alive(pid):
+        return 409, "noend"
+    if shell and shell[0]:
+        try:
+            run = _runner(shell[0])
+            time.sleep(0.3)
+            if run("display-message", "-p", "-t", pane, "#{pane_current_command}").strip() in _SHELLS:
+                run("kill-pane", "-t", pane)
+        except (subprocess.SubprocessError, OSError) as e:
+            print("end pane:", repr(e)[:200], flush=True)
+    _SNAP[0] = 0.0
+    return 200, "ended"
+
+
 def stop_turn(sid, take):
     """Press Escape in a working session. Returns (status, code word), or (200, JSON {"back": text}).
     Stopped before Claude answered, Claude Code puts the prompt back in its input box, where it would be glued to the
@@ -1287,6 +1365,86 @@ def send_text(sid, text, pics=()):
             return 500, "tmux"
         _send_at[sid] = time.time()
     return 200, "sent"
+
+
+# New Claude chats from the board: a new tmux pane next to the running sessions, Claude Code started in it with
+# CCB_NEW_CMD (typed into the pane's shell, so the user's aliases apply), then the first message typed in as usual.
+# It needs a live session in tmux: that is how this container reaches the host's tmux server.
+NEW_CMD = os.environ.get("CCB_NEW_CMD", "").strip() or "claude"
+NEW_TMUX = os.environ.get("CCB_NEW_TMUX", "").strip()  # tmux session for new panes; default: the one most sessions run in
+NEW_WAIT = 45
+_NEW_LOCK = threading.Lock()
+
+
+def _new_place(tmux):
+    """(tmux command, target) for the new pane: a window with one pane is split, otherwise a new window opens."""
+    names = [str(x.get("tmux") or "").split(":")[0] for x in map(_load, glob.glob(os.path.join(SESS_DIR, "*.json")))
+             if x and isinstance(x.get("pid"), int) and x.get("tmux") and alive(x["pid"])]
+    sess = NEW_TMUX or (max(set(names), key=names.count) if names else "")
+    if not sess:
+        raise ValueError("no tmux session")
+    wins = [ln.split() for ln in tmux("list-windows", "-t", "=" + sess, "-F", "#{window_index} #{window_id} #{window_panes}").split("\n") if ln.strip()]
+    last = max(wins, key=lambda w: int(w[0])) if wins else None
+    if last and last[2] == "1":
+        return ["split-window", "-d", "-t", last[1]]
+    return ["new-window", "-d", "-t", "=" + sess + ":"]
+
+
+def claude_new(text, pics):
+    """Start a Claude Code session in a new tmux pane and send it the first message. Returns (status, body); success
+    answers {"id": session id}."""
+    text = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+    text = "".join(c for c in text if c == "\n" or c.isprintable() or c in "\u200d\ufe0f").strip()
+    if not (text or pics) or len(text) > TEXT_MAX or len(pics) > PICS_MAX:
+        return 400, "length"
+    if None in (_picture_path(p) for p in pics):
+        return 400, "nopic"
+    if not _NEW_LOCK.acquire(blocking=False):
+        return 409, "newbusy"
+    pane = None
+    try:
+        tmux, pid = _side_runner(None)
+        if not tmux:
+            return 409, "notmux"
+        cwd = NEW_CWD if _host_path(pid, NEW_CWD) else HOME
+        try:
+            pane = tmux(*_new_place(tmux), "-c", cwd, "-P", "-F", "#{pane_id}").strip()
+            if not re.fullmatch(r"%\d+", pane):
+                raise ValueError("pane id " + pane[:40])
+            tmux("send-keys", "-t", pane, "-l", "--", NEW_CMD)
+            tmux("send-keys", "-t", pane, "Enter")
+            end, sid = time.time() + NEW_WAIT, None
+            while time.time() < end:  # the session is the live registry record that names this pane
+                time.sleep(0.5)
+                if not sid:
+                    sid = next((x.get("sessionId") for x in map(_load, glob.glob(os.path.join(SESS_DIR, "*.json")))
+                                if x and str(x.get("tmux") or "").endswith("." + pane) and isinstance(x.get("pid"), int) and alive(x["pid"])), None)
+                    continue
+                screen = tmux("capture-pane", "-p", "-t", pane).split("\n")
+                if any(x.startswith(_EDGE) for x in screen):
+                    raise ValueError("dialog")  # such as "trust this folder?": the message would answer it
+                # Claude Code's input box: the prompt row between two rules (a shell prompt may use the same sign)
+                if any(x.startswith("\u276f") and 0 < i < len(screen) - 1 and screen[i - 1].startswith("\u2500\u2500\u2500") and screen[i + 1].startswith("\u2500\u2500\u2500")
+                       for i, x in enumerate(screen)):
+                    break
+            else:
+                raise ValueError("no input box" if sid else "no session")
+        except (subprocess.SubprocessError, OSError, ValueError) as e:
+            print("new claude:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
+            if pane and re.fullmatch(r"%\d+", pane):
+                try:
+                    tmux("kill-pane", "-t", pane)  # only the pane made here
+                except (subprocess.SubprocessError, OSError):
+                    pass
+            return 500, "nostart"
+        time.sleep(0.5)
+        code, msg = send_text(sid, text, pics)
+        _SNAP[0] = 0.0
+        if code != 200:
+            return code, msg
+        return 200, json.dumps({"id": sid})
+    finally:
+        _NEW_LOCK.release()
 
 
 # Side chat: questions about a session, answered beside it. Claude Code answers each one in a copy of the conversation
@@ -1684,7 +1842,7 @@ def snapshot():
         ui_ver = int(os.path.getmtime(os.path.join(HERE, "index.html")))
     except OSError:
         ui_ver = None
-    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _other_limits(), "agentModels": agent_models(), "agyRemote": _agy_remote(), "codexRemote": codexctl.remote_enabled(), "codexHost": codexctl.host_id(), "newChat": [a for a, ok in (("codex", codexctl.available()), ("agy", os.path.isdir(agy.CONV))) if ok], "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
+    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _other_limits(), "agentModels": agent_models(), "agyRemote": _agy_remote(), "codexRemote": codexctl.remote_enabled(), "codexHost": codexctl.host_id(), "newChat": [a for a, ok in (("claude", _side_runner(None)[0] is not None), ("codex", codexctl.available()), ("agy", os.path.isdir(agy.CONV))) if ok], "sessions": out, "uiVer": ui_ver, "api": api_money(), "sec": sec_summary(), "mem": nas_memory(), "cpu": nas_cpu(), "disk": host_disk(), "tokensToday": TOK.today(), "push": PUSH.public if PUSH else None}
 
 
 _SNAP_LOCK = threading.Lock()
@@ -1759,7 +1917,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename", "/api/cancel", "/api/side", "/api/push"):
+        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename", "/api/cancel", "/api/side", "/api/push", "/api/end"):
             return self._send(404, "not found", "text/plain")
         bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
         if bad:
@@ -1815,6 +1973,9 @@ class H(BaseHTTPRequestHandler):
                     return self._send(code, msg, "text/plain; charset=utf-8")
                 code, msg = stop_turn(str(req["id"]), req.get("take") is True)
                 return self._send(code, msg, "text/plain; charset=utf-8")
+            if path == "/api/end":
+                code, msg = end_session(str(req["id"]))
+                return self._send(code, msg, "text/plain; charset=utf-8")
             if path == "/api/cancel":
                 code, msg = cancel_queued(str(req["id"]), str(req["q"]))
                 return self._send(code, msg, "text/plain; charset=utf-8")
@@ -1833,6 +1994,9 @@ class H(BaseHTTPRequestHandler):
             sid, text, pics = str(req["id"]), str(req["text"]), [str(p) for p in req.get("pics") or []]
         except (ValueError, KeyError, TypeError, OSError):
             return self._send(400, "bad json", "text/plain")
+        if sid == "new:claude":
+            code, msg = claude_new(text, pics)
+            return self._send(code, msg, "text/plain; charset=utf-8")
         if sid.startswith("new:") or _other(sid)[0]:
             code, msg = other_send(sid, text, pics, req.get("model"), req.get("effort"))
             return self._send(code, msg, "text/plain; charset=utf-8")
