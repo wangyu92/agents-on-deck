@@ -152,7 +152,7 @@ Without `serve`, in userspace mode, `http://<machine name>:8791` on the tailnet 
   - **Side**: ask about the conversation without touching it (needs sending on).
   - All views update live.
 - Long messages (over 4 KB) are pasted into Claude Code as one block, as a paste from the keyboard is; a message can be up to 100,000 characters.
-- Colour mark: the circle next to a chat's name tints its card violet (Important), teal (Revisit) or pink (On hold), to find sessions you want to come back to. Rename the three with `CCB_MARK_NAMES`. Marks are kept on the server (`~/.cache/cc-board/marks.json`), so every device shows them, and they stay after the session ends until you set None. They work with sending off too.
+- Colour mark: the circle next to a chat's name tints its card by kind of work: teal (Work), violet (Research), pink (Personal) or green (Dev). Rename the four with `CCB_MARK_NAMES`. Marks are kept on the server (`~/.cache/cc-board/marks.json`), so every device shows them, and they stay after the session ends until you set None. They work with sending off too.
 - Copy: each message in the Messages and Side views has a copy button next to its time. Answers are copied as their Markdown source; sent messages as shown.
 - Text stays the same size; when the sessions do not fit, the page scrolls. Dark mode follows the device.
 
@@ -265,7 +265,7 @@ New Codex and agy chats work in `CCB_NEW_CWD` (default: your home folder).
 | `CCB_NEW_TMUX` | the tmux session most Claude sessions run in | tmux session that gets new Claude chats |
 | `CCB_NEW` | `on` | `off`: no `New chat` buttons, even with sending on |
 | `CCB_END` | `on` | `off`: no power button (ending sessions), even with sending on |
-| `CCB_MARK_NAMES` | (empty) | Names of the three card colours, violet, teal and pink, comma-separated. Empty: Important, Revisit, On hold |
+| `CCB_MARK_NAMES` | (empty) | Names of the four card colours, teal, violet, pink and green, comma-separated. Empty: Work, Research, Personal, Dev |
 | `CCB_NEW_LAYOUT` | `window` | `window`: each new Claude chat gets its own tmux window. `split`: split the last window when it has one pane |
 | `CCB_AGY_BIN` | empty (`agy` on the tmux server's PATH) | agy binary run on the host |
 | `CCB_SUMMARY` | `auto` | `auto` (on when the key file exists), `on`, `off` |
