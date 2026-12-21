@@ -152,6 +152,7 @@ Without `serve`, in userspace mode, `http://<machine name>:8791` on the tailnet 
   - **Side**: ask about the conversation without touching it (needs sending on).
   - All views update live.
 - Long messages (over 4 KB) are pasted into Claude Code as one block, as a paste from the keyboard is; a message can be up to 100,000 characters.
+- Colour mark: the circle next to a chat's name tints its card violet, teal or pink, to find sessions you want to come back to. Marks are kept on the server (`~/.cache/cc-board/marks.json`), so every device shows them, and they stay after the session ends until you set None. They work with sending off too.
 - Copy: each message in the Messages and Side views has a copy button next to its time. Answers are copied as their Markdown source; sent messages as shown.
 - Text stays the same size; when the sessions do not fit, the page scrolls. Dark mode follows the device.
 
