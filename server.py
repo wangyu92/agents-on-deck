@@ -884,7 +884,7 @@ def send_key(sid, key):
 
 # Model and effort are set through the /model and /effort dialogs, because only there can a choice be limited to this
 # session ("s"); "/model opus" typed in full also changes the default for new sessions. Every step reads the screen first.
-MODELS = ("Fable", "Opus", "Sonnet", "Haiku")  # the dialog's first model of that family is taken, so versions need no update
+MODELS = ("Fable", "Opus", "Sonnet", "Haiku")  # the newest of that family in the dialog is taken (_model_step), so versions need no update
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 NAME_MAX = 60
 _EDGE = "\u2594\u2594\u2594"
@@ -949,10 +949,28 @@ def _drive_dialog(tmux, pane, cmd, title, step):
         raise
 
 
-def _model_step(want):
+def _model_ver(want, name):
+    """The version of a model of the family want, from a dialog name ("Opus 5.6") or an id ("claude-opus-5-6"), else None."""
+    m = re.match(want + r" (\d+(?:\.\d+)*)(?!\S)", name or "") or re.match(r"claude-" + want.lower() + r"-(\d+(?:-\d+)*)$", name or "")
+    return tuple(int(x) for x in re.split(r"[.-]", m.group(1))) if m else None
+
+
+def _model_step(want, now):
+    """The newest model of the family in the dialog. A dialog lists several versions (Opus 5.6, Opus 5.5), and an older
+    Claude Code may not list the newest one at all. now: the session's model id; when it is already that family and no
+    older than the dialog's newest (claude-opus-5-6 set by id where the dialog stops at Opus 5.5), it is kept."""
+    have = _model_ver(want, now)
+
     def step(lines):
-        cur = next((m.group(1) for m in (re.match(r"\s*\u276f\s+(?:\d+\.\s+)?(.*)", x) for x in lines) if m), "")
-        return None if cur.startswith(want + " ") else "Down"
+        rows = [(bool(m.group(1)), m.group(2).replace("\u2714", "").strip())
+                for m in (re.match(r"\s*(\u276f)?\s*\d+\.\s+(.*?)(?:\s{2,}|$)", x) for x in lines) if m]
+        best = max((v for v in (_model_ver(want, n) for _, n in rows) if v), default=None)
+        if best is None:
+            raise _Stop("nochoice")
+        if have and have >= best:
+            raise _Stop("keep")
+        cur = next((n for c, n in rows if c), "")
+        return None if _model_ver(want, cur) == best else "Down"
     return step
 
 
@@ -972,7 +990,8 @@ def _effort_step(want):
 def set_option(sid, what, value):
     """Change the model or the effort of one running session. Returns (status, code word for the screen)."""
     if what == "model" and value in MODELS:
-        args = "/model", "Select model", _model_step(value)
+        now = ((_load(os.path.join(SL_DIR, sid + ".json")) or {}).get("model") or {}).get("id")
+        args = "/model", "Select model", _model_step(value, now)
     elif what == "effort" and value in EFFORTS:
         args = "/effort", "Effort", _effort_step(value)
     else:
@@ -993,7 +1012,7 @@ def set_option(sid, what, value):
                 tmux("send-keys", "-t", pane, "-X", "cancel")
             _drive_dialog(tmux, pane, *args)
         except _Stop as e:
-            return 409, str(e)
+            return (200, "set") if str(e) == "keep" else (409, str(e))
         except (subprocess.SubprocessError, OSError, ValueError) as e:
             print("set:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
             return 500, "tmux"
