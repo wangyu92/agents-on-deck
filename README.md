@@ -153,7 +153,7 @@ Without `serve`, in userspace mode, `http://<machine name>:8791` on the tailnet 
   - All views update live.
 - Long messages (over 4 KB) are pasted into Claude Code as one block, as a paste from the keyboard is; a message can be up to 100,000 characters.
 - Colour mark: the circle next to a chat's name tints its card by kind of work: teal (Work), violet (Research), pink (Personal) or green (Dev). Rename the four with `CCB_MARK_NAMES`. Marks are kept on the server (`~/.cache/cc-board/marks.json`), so every device shows them, and they stay after the session ends until you set None. They work with sending off too.
-- Copy: each message in the Messages and Side views has a copy button next to its time. Answers are copied as their Markdown source; sent messages as shown.
+- Copy: each message in the Messages and Side views has a copy button next to its time. Answers are copied as their Markdown source; sent messages as shown. Each code block in an answer has its own button in the top right corner, which copies just the code.
 - Text stays the same size; when the sessions do not fit, the page scrolls. Dark mode follows the device.
 
 Screen options (add to the address; each is remembered on that device):
