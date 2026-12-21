@@ -884,7 +884,6 @@ def send_key(sid, key):
 
 # Model and effort are set through the /model and /effort dialogs, because only there can a choice be limited to this
 # session ("s"); "/model opus" typed in full also changes the default for new sessions. Every step reads the screen first.
-MODELS = ("Fable", "Opus", "Sonnet", "Haiku")  # the newest of that family in the dialog is taken (_model_step), so versions need no update
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 NAME_MAX = 60
 _EDGE = "\u2594\u2594\u2594"
@@ -949,29 +948,83 @@ def _drive_dialog(tmux, pane, cmd, title, step):
         raise
 
 
-def _model_ver(want, name):
-    """The version of a model of the family want, from a dialog name ("Opus 5.6") or an id ("claude-opus-5-6"), else None."""
-    m = re.match(want + r" (\d+(?:\.\d+)*)(?!\S)", name or "") or re.match(r"claude-" + want.lower() + r"-(\d+(?:-\d+)*)$", name or "")
-    return tuple(int(x) for x in re.split(r"[.-]", m.group(1))) if m else None
+# The /model list as Claude Code shows it, per Claude Code version: [{"name": "Opus 5.6", "sub": ""}, ...]. Read from the
+# dialog whenever the board opens it, and once per version when the page asks before that (open, read, Escape).
+ROWS_FILE = os.path.join(SL_DIR, "model-rows.cache")  # not .json: those files in SL_DIR are read as statusline data
+_ROWS = {}
 
 
-def _model_step(want, now):
-    """The newest model of the family in the dialog. A dialog lists several versions (Opus 5.6, Opus 5.5), and an older
-    Claude Code may not list the newest one at all. now: the session's model id; when it is already that family and no
-    older than the dialog's newest (claude-opus-5-6 set by id where the dialog stops at Opus 5.5), it is kept."""
-    have = _model_ver(want, now)
+def _dialog_rows(lines):
+    """[(has the cursor, name, note)] of a /model dialog's numbered rows. The note is the model a "Default" row stands for."""
+    out = []
+    for x in lines:
+        m = re.match(r"\s*(\u276f)?\s*\d+\.\s+(.*?)(?:\s{2,}(.*))?$", x)
+        if m:
+            name = m.group(2).replace("\u2714", "").strip()
+            note = (m.group(3) or "").split(" \u00b7 ")[0].strip() if name.startswith("Default") and " \u00b7 " in (m.group(3) or "") else ""
+            out.append((bool(m.group(1)), name, note))
+    return out
 
+
+def _keep_rows(ver, rows):
+    rows = [{"name": n, "sub": u} for _, n, u in rows]
+    if not ver or not rows or _ROWS.get(ver) == rows:
+        return
+    _ROWS[ver] = rows
+    try:
+        with open(ROWS_FILE + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump(_ROWS, fh, ensure_ascii=False)
+        os.replace(ROWS_FILE + ".tmp", ROWS_FILE)
+    except OSError:
+        pass
+
+
+try:
+    with open(ROWS_FILE, encoding="utf-8") as fh:
+        _ROWS.update(json.load(fh))
+except (OSError, ValueError):
+    pass
+
+
+def _model_step(want, ver):
+    """Down until the cursor is on the row named want (a name from the list, such as "Opus 5.5")."""
     def step(lines):
-        rows = [(bool(m.group(1)), m.group(2).replace("\u2714", "").strip())
-                for m in (re.match(r"\s*(\u276f)?\s*\d+\.\s+(.*?)(?:\s{2,}|$)", x) for x in lines) if m]
-        best = max((v for v in (_model_ver(want, n) for _, n in rows) if v), default=None)
-        if best is None:
+        rows = _dialog_rows(lines)
+        _keep_rows(ver, rows)
+        if want not in [n for _, n, _ in rows]:
             raise _Stop("nochoice")
-        if have and have >= best:
-            raise _Stop("keep")
-        cur = next((n for c, n in rows if c), "")
-        return None if _model_ver(want, cur) == best else "Down"
+        cur = next((n for c, n, _ in rows if c), "")
+        return None if cur == want else "Down"
     return step
+
+
+def _rows_step(ver):
+    def step(lines):
+        _keep_rows(ver, _dialog_rows(lines))
+        raise _Stop("read")  # closes the dialog without a choice
+    return step
+
+
+def model_rows(sid):
+    """(status, the /model list of this session's Claude Code), reading the dialog if this version was not seen yet."""
+    d, tmux, pane = _pane(sid)
+    if not d:
+        return 404, None
+    ver = str(d.get("version") or "")
+    if ver in _ROWS:
+        return 200, _ROWS[ver]
+    if not tmux or d.get("waitingFor") or d.get("status") in ("waiting", "busy"):
+        return 409, None
+    with _SEND_LOCK:
+        try:
+            if _pane_mode(d, tmux, pane) != "0":
+                return 409, None
+            _drive_dialog(tmux, pane, "/model", "Select model", _rows_step(ver))
+        except _Stop:
+            pass
+        except (subprocess.SubprocessError, OSError, ValueError):
+            return 500, None
+    return (200, _ROWS[ver]) if ver in _ROWS else (409, None)
 
 
 def _effort_step(want):
@@ -989,9 +1042,8 @@ def _effort_step(want):
 
 def set_option(sid, what, value):
     """Change the model or the effort of one running session. Returns (status, code word for the screen)."""
-    if what == "model" and value in MODELS:
-        now = ((_load(os.path.join(SL_DIR, sid + ".json")) or {}).get("model") or {}).get("id")
-        args = "/model", "Select model", _model_step(value, now)
+    if what == "model" and re.match(r"[\w .()-]{1,60}$", value):
+        args = "/model", "Select model", None  # the step needs the session's Claude Code version, below
     elif what == "effort" and value in EFFORTS:
         args = "/effort", "Effort", _effort_step(value)
     else:
@@ -1003,6 +1055,8 @@ def set_option(sid, what, value):
         return 409, "waiting"
     if not tmux:
         return 409, "notmux"
+    if args[2] is None:
+        args = args[:2] + (_model_step(value, str(d.get("version") or "")),)
     with _SEND_LOCK:
         try:
             mode = _pane_mode(d, tmux, pane)
@@ -1012,7 +1066,7 @@ def set_option(sid, what, value):
                 tmux("send-keys", "-t", pane, "-X", "cancel")
             _drive_dialog(tmux, pane, *args)
         except _Stop as e:
-            return (200, "set") if str(e) == "keep" else (409, str(e))
+            return 409, str(e)
         except (subprocess.SubprocessError, OSError, ValueError) as e:
             print("set:", repr(e)[:200], getattr(e, "stderr", ""), flush=True)
             return 500, "tmux"
@@ -2262,6 +2316,13 @@ class H(BaseHTTPRequestHandler):
             if not _SID.match(sid) or sid not in _live_ids():
                 return self._send(404, "session not found", "text/plain")
             self._send(200, json.dumps({**side_view(sid), "canSend": self._can_send()}, ensure_ascii=False), "application/json; charset=utf-8")
+        elif path == "/api/models":  # the /model list of one Claude session, for the model buttons
+            from urllib.parse import parse_qs
+            sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]
+            if not _SID.match(sid) or not self._can_send():
+                return self._send(400, "bad", "text/plain")
+            code, rows = model_rows(sid)
+            self._send(code, json.dumps(rows or [], ensure_ascii=False), "application/json; charset=utf-8")
         elif path == "/api/chat":  # recent messages of one live session, for the chat view
             from urllib.parse import parse_qs
             q = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
