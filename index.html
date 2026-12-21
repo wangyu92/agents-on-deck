@@ -1313,13 +1313,13 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const claudeRows = {};  // session id -> list of {name, sub}, "wait" or "fail"
 const setBtn = document.getElementById("chatSet"), opts = document.getElementById("chatOpts");
 let optsOpen = false, setting = null;  // setting: the choice being applied, {id, value}
-setBtn.onclick = () => { optsOpen = !optsOpen; if (!optsOpen && claudeRows[chatId] === "fail") delete claudeRows[chatId]; drawOpts(); };
+setBtn.onclick = () => { optsOpen = !optsOpen; if (optsOpen && chatId && !isOther(chatId)) loadRows(chatId); drawOpts(); };
 async function loadRows(id) {
-  claudeRows[id] = "wait";
+  if (!Array.isArray(claudeRows[id])) claudeRows[id] = "wait";  // the last list stays up while a new one is asked for: it can change
   let r = null;
   try { r = await fetch("/api/models?id=" + encodeURIComponent(id), {cache: "no-store", headers: {"X-CCB-Key": ccbKey}}); } catch (e) {}
   const list = r && r.ok ? await r.json().catch(() => null) : null;
-  claudeRows[id] = Array.isArray(list) && list.length ? list : "fail";
+  if (Array.isArray(list) && list.length) claudeRows[id] = list; else if (!Array.isArray(claudeRows[id])) claudeRows[id] = "fail";
   if (id === chatId) drawOpts();
 }
 // Close the menu on a tap anywhere outside it (or outside its button)
@@ -1424,7 +1424,6 @@ function drawOpts() {
   setBtn.classList.toggle("on", show);
   setBtn.setAttribute("aria-expanded", String(show && optsOpen));
   openOpts(show && optsOpen);
-  if (show && optsOpen && claudeRows[chatId] === undefined) loadRows(chatId);
   drawModelRows(chatId);
   optsClaude.querySelectorAll("button").forEach(b => {
     const v = b.dataset.v, cur = !!s && (b.dataset.w === "model" ? !b.dataset.d && m === v : s.effort === v);
@@ -1445,7 +1444,7 @@ async function setOpt(what, value) {
     await tick();
   } catch (e) { err = String(e.message || e); }
   setting = null; chatGo.disabled = false;
-  if (id === chatId) { if (err) chatMsg.textContent = T.optFail + err; loadChat(); }
+  if (id === chatId) { if (err) { chatMsg.textContent = T.optFail + err; if (what === "model") loadRows(id); } loadChat(); }
   drawOpts();
 }
 // End the session (/api/end), after a second tap within 3 s

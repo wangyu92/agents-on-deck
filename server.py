@@ -923,7 +923,7 @@ def _drive_dialog(tmux, pane, cmd, title, step):
     tmux("send-keys", "-t", pane, "Enter")
     try:
         d = wait(lambda d: d and d[0].strip() == title, 6)
-        for _ in range(20):
+        for _ in range(40):
             key = step(d)
             if key is None:
                 break
@@ -948,83 +948,82 @@ def _drive_dialog(tmux, pane, cmd, title, step):
         raise
 
 
-# The /model list as Claude Code shows it, per Claude Code version: [{"name": "Opus 5.6", "sub": ""}, ...]. Read from the
-# dialog whenever the board opens it, and once per version when the page asks before that (open, read, Escape).
-ROWS_FILE = os.path.join(SL_DIR, "model-rows.cache")  # not .json: those files in SL_DIR are read as statusline data
-_ROWS = {}
+# The /model list as Claude Code shows it, per Claude Code version: {version: {"at": when read, "rows": [{"name": "Opus 5.6",
+# "sub": ""}, ...]}}. Read when the page asks (open, read, Escape) and kept for ROWS_AGE: the list also changes within a version.
+ROWS_FILE = os.path.join(SL_DIR, "model-rows-2.cache")  # not .json: those files in SL_DIR are read as statusline data
+ROWS_AGE = 6 * 3600
+_ROWS = _load(ROWS_FILE) or {}
 
 
 def _dialog_rows(lines):
-    """[(has the cursor, name, note)] of a /model dialog's numbered rows. The note is the model a "Default" row stands for."""
-    out = []
+    """({number: (name, note)}, number under the cursor or None, more above, more below) of a /model dialog. A short
+    terminal shows only the rows around the cursor, with "more" lines. The note is the model a "Default" row stands for."""
+    rows, cur = {}, None
     for x in lines:
-        m = re.match(r"\s*(\u276f)?\s*\d+\.\s+(.*?)(?:\s{2,}(.*))?$", x)
+        m = re.match(r"\s*(\u276f)?\s*(\d+)\.\s+(.*?)(?:\s{2,}(.*))?$", x)
         if m:
-            name = m.group(2).replace("\u2714", "").strip()
-            note = (m.group(3) or "").split(" \u00b7 ")[0].strip() if name.startswith("Default") and " \u00b7 " in (m.group(3) or "") else ""
-            out.append((bool(m.group(1)), name, note))
-    return out
-
-
-def _keep_rows(ver, rows):
-    rows = [{"name": n, "sub": u} for _, n, u in rows]
-    if not ver or not rows or _ROWS.get(ver) == rows:
-        return
-    _ROWS[ver] = rows
-    try:
-        with open(ROWS_FILE + ".tmp", "w", encoding="utf-8") as fh:
-            json.dump(_ROWS, fh, ensure_ascii=False)
-        os.replace(ROWS_FILE + ".tmp", ROWS_FILE)
-    except OSError:
-        pass
-
-
-try:
-    with open(ROWS_FILE, encoding="utf-8") as fh:
-        _ROWS.update(json.load(fh))
-except (OSError, ValueError):
-    pass
+            name, rest = m.group(3).replace("\u2714", "").strip(), m.group(4) or ""
+            rows[int(m.group(2))] = (name, rest.split(" \u00b7 ")[0].strip() if name.startswith("Default") and " \u00b7 " in rest else "")
+            if m.group(1):
+                cur = int(m.group(2))
+    return rows, cur, any(re.match(r"\s*\u2191 \d+ more", x) for x in lines), any(re.match(r"\s*\u2193 \d+ more", x) for x in lines)
 
 
 def _model_step(want, ver):
-    """Down until the cursor is on the row named want (a name from the list, such as "Opus 5.5")."""
-    def step(lines):
-        rows = _dialog_rows(lines)
-        _keep_rows(ver, rows)
-        if want not in [n for _, n, _ in rows]:
-            raise _Stop("nochoice")
-        cur = next((n for c, n, _ in rows if c), "")
-        return None if cur == want else "Down"
-    return step
+    """Moves to the row named want, scrolling a short dialog down and then up to find it. want None: reads the whole list
+    and closes the dialog. Only a list seen from its first row to its last is kept."""
+    seen, ends = {}, set()
 
-
-def _rows_step(ver):
     def step(lines):
-        _keep_rows(ver, _dialog_rows(lines))
-        raise _Stop("read")  # closes the dialog without a choice
+        rows, cur, up, down = _dialog_rows(lines)
+        seen.update(rows)
+        if not up:
+            ends.add("top")
+        if not down:
+            ends.add("bottom")
+        if len(ends) == 2 and seen and sorted(seen) == list(range(1, len(seen) + 1)) and ver:
+            _ROWS[ver] = {"at": time.time(), "rows": [{"name": seen[i][0], "sub": seen[i][1]} for i in sorted(seen)]}
+            try:
+                with open(ROWS_FILE + ".tmp", "w", encoding="utf-8") as fh:
+                    json.dump(_ROWS, fh, ensure_ascii=False)
+                os.replace(ROWS_FILE + ".tmp", ROWS_FILE)
+            except OSError:
+                pass
+        at = next((i for i, x in seen.items() if x[0] == want), None)
+        if at is not None:
+            return None if cur == at else "Up" if cur is None or cur > at else "Down"  # None: on "More models", the last line
+        if len(ends) == 2:
+            if want is not None:
+                _ROWS.pop(ver, None)  # the page showed an old list: it reads a new one next time
+            raise _Stop("nochoice" if want is not None else "read")
+        return "Up" if "bottom" in ends else "Down"
     return step
 
 
 def model_rows(sid):
-    """(status, the /model list of this session's Claude Code), reading the dialog if this version was not seen yet."""
+    """(status, the /model list of this session's Claude Code), reading the dialog if that is not known or old."""
     d, tmux, pane = _pane(sid)
     if not d:
         return 404, None
     ver = str(d.get("version") or "")
-    if ver in _ROWS:
-        return 200, _ROWS[ver]
+    old = _ROWS.get(ver)
+    if old and time.time() - old["at"] < ROWS_AGE:
+        return 200, old["rows"]
+    fail = (200, old["rows"]) if old else (409, None)
     if not tmux or d.get("waitingFor") or d.get("status") in ("waiting", "busy"):
-        return 409, None
+        return fail
     with _SEND_LOCK:
         try:
+            if _ROWS.get(ver) is not old:  # another request read it while this one waited
+                return 200, _ROWS[ver]["rows"]
             if _pane_mode(d, tmux, pane) != "0":
-                return 409, None
-            _drive_dialog(tmux, pane, "/model", "Select model", _rows_step(ver))
+                return fail
+            _drive_dialog(tmux, pane, "/model", "Select model", _model_step(None, ver))
         except _Stop:
             pass
         except (subprocess.SubprocessError, OSError, ValueError):
-            return 500, None
-    return (200, _ROWS[ver]) if ver in _ROWS else (409, None)
+            return fail
+    return (200, _ROWS[ver]["rows"]) if ver in _ROWS else fail
 
 
 def _effort_step(want):
