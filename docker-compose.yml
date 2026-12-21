@@ -23,6 +23,7 @@ services:
       CCB_NEW_TMUX: ${CCB_NEW_TMUX:-}
       CCB_NEW: ${CCB_NEW:-on}
       CCB_END: ${CCB_END:-on}
+      CCB_MARK_NAMES: ${CCB_MARK_NAMES:-}
       CCB_NEW_LAYOUT: ${CCB_NEW_LAYOUT:-window}
       CCB_AGY_BIN: ${CCB_AGY_BIN:-}
       # Set by start.sh: 0 when the agy folder below is only the empty placeholder

@@ -99,7 +99,9 @@ PREWARM = os.environ.get("CCB_SUMMARY_PREWARM", "off").strip().lower() == "on"
 # With sending on, starting new chats and ending sessions can each be turned off on their own
 NEW_ON = os.environ.get("CCB_NEW", "on").strip().lower() != "off"
 END_ON = os.environ.get("CCB_END", "on").strip().lower() != "off"
-CONFIG = json.dumps({"newDir": os.path.basename(NEW_CWD.rstrip("/")) or NEW_CWD, "send": SEND_MODE != "off", "newOn": NEW_ON, "endOn": END_ON, "doneMin": DONE_MIN, "oldHours": OLD_HOURS, "remindMin": REMIND_MIN, "pollSec": POLL_SEC})
+# Names of the three card colours (violet, teal, pink), comma-separated; empty keeps the screen language's defaults
+MARK_NAMES = [x.strip()[:20] for x in os.environ.get("CCB_MARK_NAMES", "").split(",")][:3] if os.environ.get("CCB_MARK_NAMES", "").strip() else None
+CONFIG = json.dumps({"newDir": os.path.basename(NEW_CWD.rstrip("/")) or NEW_CWD, "send": SEND_MODE != "off", "newOn": NEW_ON, "endOn": END_ON, "markNames": MARK_NAMES, "doneMin": DONE_MIN, "oldHours": OLD_HOURS, "remindMin": REMIND_MIN, "pollSec": POLL_SEC})
 PORT = int(os.environ.get("CCB_PORT", "8791"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = {
