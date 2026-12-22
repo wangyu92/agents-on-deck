@@ -999,8 +999,8 @@ function weekBox(lims, hist) {
   const parts = [];
   if (u === null) { if (boardTab === "claude") box.title = T.limNone; }
   else if (end) {
-    const f = at(now), out = u > 0 && u < 100 && f > 0.1 ? now + (100 - u) * (now - start) / u : end;
-    if (u >= 100) parts.push(el("span", "hot", T.usedUp));
+    const full = Math.round(u) >= 100, f = at(now), out = u > 0 && !full && f > 0.1 ? now + (100 - u) * (now - start) / u : end;
+    if (full) parts.push(el("span", "hot", T.usedUp));
     else if (out < end) { const t = new Date(out); parts.push(el("span", "proj", T.runsOut(T.atHour(T.days[t.getDay()], t.getHours())))); }
     const left = end - now, r = new Date(end);
     parts.push(left < 60000 ? T.resetSoon : left < 86400000 ? T.resetIn(ago(left)) : T.resetOn(r.getMonth() + 1, r.getDate()));
