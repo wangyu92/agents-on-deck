@@ -1387,14 +1387,24 @@ def stop_turn(sid, take):
 TYPE_MAX = 4000  # bytes; tmux refuses a command over about 16 KB, so longer text is pasted instead of typed
 
 
+# Claude Code does not act on "ultracode" inside a paste: these words at the end of a long message (only file lines may
+# follow) are typed after it
+KEYWORDS = re.compile(r"\s+(?:ultrathink|ultracode)(?:\s+(?:ultrathink|ultracode))*\s*(?:\n(?:%s|%s).*)*$" % (
+    re.escape(transcript.PIC_LINE), re.escape(transcript.FILE_LINE)), re.I)
+
+
 def _submit(tmux, pane, text):
     if len(text.encode()) > TYPE_MAX:  # pasted as one block, as a paste from the keyboard would be ("[Pasted text #1]")
+        m = KEYWORDS.search(text)
+        text, tail = (text[:m.start()], text[m.start():].lstrip(" ")) if m and m.start() else (text, "")
         buf = "ccb-" + uuid.uuid4().hex[:8]
         tmux("load-buffer", "-b", buf, "-", data=text)
         tmux("paste-buffer", "-p", "-d", "-b", buf, "-t", pane)
         time.sleep(0.8)
-        tmux("send-keys", "-t", pane, "Enter")
-        return
+        if not tail:
+            tmux("send-keys", "-t", pane, "Enter")
+            return
+        text = tail if tail[0] == "\n" else "\n" + tail
     for i, line in enumerate(text.split("\n")):
         if i:
             tmux("send-keys", "-t", pane, "C-j")  # a new line inside Claude Code's input box

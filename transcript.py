@@ -173,6 +173,14 @@ def summarize(path):
     return info
 
 
+# Claude Code wraps pasted text in a tag with a random id; the board shows the text alone
+_PASTE = re.compile(r'\n*<pasted_content id="(\w+)">\n(.*?)\n?</pasted_content id="\1">', re.S)
+
+
+def _no_paste(text):
+    return _PASTE.sub(lambda m: "\n" + m[2], text) if "<pasted_content" in text else text
+
+
 def _is_command(text):
     t = text.lstrip()
     return t.startswith("<command-") or t.startswith("<local-command") or t.startswith("<system-reminder>")
@@ -230,7 +238,7 @@ def _chat_items(raw, off):
         blocks = [{"type": "text", "text": c}] if isinstance(c, str) else [b for b in c or [] if isinstance(b, dict)]
         texts = [b.get("text") or "" for b in blocks if b.get("type") == "text"]
         imgs = ["%d.%d.0" % (off, i) for i, b in enumerate(blocks) if b.get("type") == "image"]
-        text = "\n".join(x for x in texts if x and not _is_command(x)).strip()
+        text = _no_paste("\n".join(x for x in texts if x and not _is_command(x))).strip()
         if text.startswith("<task-notification"):  # a background task reporting back, not the user
             m = _NOTE_SUM.search(text)
             add("note", _short(m.group(1), 200) if m else "", kind="task")
@@ -463,7 +471,7 @@ def _turns(path, limit):
                     texts = [b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text"]
                 else:
                     continue
-                text = "\n".join(x for x in texts if x and not _is_command(x) and not x.startswith("[Request interrupted")).strip()
+                text = _no_paste("\n".join(x for x in texts if x and not _is_command(x) and not x.startswith("[Request interrupted"))).strip()
                 if text:
                     out.append({"at": d.get("timestamp"), "prompt": _cut_quotes(_no_paths(text))[:2500], "replies": [], "tools": 0,
                                 "notice": text.startswith("<task-notification")})  # a background task reporting back, not the user
