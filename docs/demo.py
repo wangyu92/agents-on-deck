@@ -111,9 +111,6 @@ def snapshot(lang):
                                       "seven_day": {"used_percentage": 27, "resets_at": t + 4.2 * 24 * hour}},
                             "agy": {"five_hour": {"used_percentage": 12, "resets_at": t + 1.4 * hour},
                                     "seven_day": {"used_percentage": 44, "resets_at": t + 3 * 24 * hour}}},
-            "limitHist": {a: {"end": t + left * 24 * hour, "pts": [[t - (7 - left) * 24 * hour * (1 - f), p] for f, p in pts]} for a, left, pts in (
-                ("claude", 2.5, [(0, 0), (.1, 4), (.16, 11), (.3, 14), (.38, 26), (.5, 31), (.58, 33), (.7, 47), (.8, 52), (.93, 58), (1, 61)]),
-                ("codex", 4.2, [(0, 0), (.3, 6), (.4, 15), (.8, 18), (1, 27)]), ("agy", 3, [(0, 0), (.2, 12), (.5, 20), (.6, 37), (1, 44)]))},
             "newChat": ["claude", "codex", "agy"], "codexDaemon": True, "agyRunner": True,
             "tokensToday": [210000, 9800000, 402000000, 2600000]}
 
