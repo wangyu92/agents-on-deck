@@ -1985,21 +1985,50 @@ def _watch():
 _WINDOW = {"five_hour": 5 * 3600, "seven_day": 7 * 86400}
 
 
+_LIMIT_AT = {}  # (session id, window name) -> [value, reset time, when that number was news]
+
+
+def _limit_time(sid, name, o, mtime):
+    """When a session's number was news, in seconds. An idle session saves its old number again and again, so the time
+    of the file says nothing: a number seen for the first time is as old as the session's last reply, a changed one is new."""
+    val, ends = o["used_percentage"], o.get("resets_at") or 0
+    was = _LIMIT_AT.get((sid, name))
+    if was and was[:2] == [val, ends]:
+        return was[2]
+    at = mtime
+    if not was:
+        jp = _find_jsonl(sid)
+        try:
+            at = min(mtime, (_ms(_transcript(jp)[0].get("lastReplyAt")) or 0) / 1000) if jp else 0
+        except Exception:  # noqa: BLE001 - unknown age: any other report goes first
+            at = 0
+    _LIMIT_AT[(sid, name)] = [val, ends, at]
+    return at
+
+
 def plan_limits(saved):
-    """Current plan limits from the saved statusline JSONs. An idle session can save its old numbers again, so the
-    newest file is not always right. Use only grows until a reset: take the latest window, then its highest value."""
+    """Current plan limits from the saved statusline JSONs, given as (JSON, file time) pairs. The latest window counts,
+    and in it the newest number. Use only grows inside a window, so slightly older reports may still raise it by a
+    point or two; one that is clearly higher is from before a reset that kept the window's end time."""
     seen = {}
-    for d in saved:
+    for d, mtime in saved:
         for name, o in ((d or {}).get("rate_limits") or {}).items():
             if isinstance(o, dict) and isinstance(o.get("used_percentage"), (int, float)):
-                seen.setdefault(name, []).append(o)
+                seen.setdefault(name, []).append((d.get("session_id") or "", o, mtime))
     out, now = {}, time.time()
     for name, rows in seen.items():
-        last = max(o.get("resets_at") or 0 for o in rows)
+        last = max(o.get("resets_at") or 0 for _, o, _ in rows)
         if last and last < now - _WINDOW.get(name, 7 * 86400):  # ended a whole window ago: nothing current is known
             continue
         # reset times a few minutes apart are the same window
-        out[name] = max((o for o in rows if (o.get("resets_at") or 0) >= last - 600), key=lambda o: o["used_percentage"])
+        rows = [(_limit_time(sid, name, o, t), o) for sid, o, t in rows if (o.get("resets_at") or 0) >= last - 600]
+        rows.sort(key=lambda r: -r[0])
+        best = top = rows[0][1]
+        for _, o in rows[1:]:
+            if o["used_percentage"] > top["used_percentage"] + 2:
+                break
+            best = max(best, o, key=lambda x: x["used_percentage"])
+        out[name] = best
     return out or None
 
 
@@ -2018,8 +2047,16 @@ def _opt(name, fn, default=None):
 
 
 def snapshot():
-    saved = [_load(f) for f in glob.glob(os.path.join(SL_DIR, "*.json"))]
-    out, limits = [], plan_limits(saved)
+    saved, reports = [], []
+    for f in glob.glob(os.path.join(SL_DIR, "*.json")):
+        d = _load(f)
+        saved.append(d)
+        try:
+            if isinstance(d, dict):
+                reports.append((d, os.path.getmtime(f)))
+        except OSError:
+            pass
+    out, limits = [], _opt("limits", lambda: plan_limits(reports))
     files = glob.glob(os.path.join(SESS_DIR, "*.json"))
     n_alive = 0
     for f in files:
