@@ -757,8 +757,9 @@ const OPEN_APP = (function () {
   if (o === "app" || o === "web") return o === "app";
   return /^Win/.test(navigator.platform) || (/Mac/.test(navigator.platform) && !(navigator.maxTouchPoints > 1));
 })();
-// Links out of the board open in the device's own browser. In a home screen app a link opens in a browser sheet
-// inside the app (iOS) or a Custom Tab (Android), where the other site's sign-in and app links do not work.
+// iOS home screen app: links out of the board open in Safari. The browser sheet they would open in has no sign-in or app links.
+// Android needs nothing: target=_blank opens a Custom Tab over the board, with Chrome's sign-in. An intent:// link is no
+// good there: with Chrome as the browser it loads its fallback address in the board's own window, and Back then reloads the board.
 // claude.ai and chatgpt.com are left alone: the Claude and ChatGPT apps take those links over.
 const STANDALONE = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
@@ -767,7 +768,6 @@ function outUrl(href) {
   let u; try { u = new URL(href, location.href); } catch (e) { return null; }
   if (!STANDALONE || !/^https?:$/.test(u.protocol) || u.origin === location.origin || /(^|\.)(claude\.ai|chatgpt\.com)$/.test(u.hostname)) return null;
   if (IOS) return "x-safari-" + u.href;
-  if (ANDROID) return "intent://" + u.href.replace(/^https?:\/\//, "") + "#Intent;scheme=" + u.protocol.slice(0, -1) + ";action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=" + encodeURIComponent(u.href) + ";end";
   return null;
 }
 document.addEventListener("click", e => {
@@ -1256,7 +1256,7 @@ document.addEventListener("keydown", e => {
 let pressAt = 0, restTap = 0;
 document.addEventListener("pointerdown", () => { pressAt = Date.now(); }, {passive: true, capture: true});
 ["pointerup", "pointercancel"].forEach(t => document.addEventListener(t, () => setTimeout(() => { pressAt = 0; }, 60), {passive: true, capture: true}));
-function openChat(id) {
+function openChat(id, back) {
   const s = lastSessions.find(x => x.id === id), cx = isNew(id) || otherIds.has(id) || !!s && !!s.agent;  // Codex and agy
   const sideOk = !isNew(id) && (!cx || !!s && s.agent === "codex");  // side chat: Claude and Codex (agy has no way to ask beside a chat)
   saveDraft(); drawDialog(null); endRename(); optsOpen = false; stopSure = 0;  // first: the draft belongs to the mode it was typed in
@@ -1285,7 +1285,8 @@ function openChat(id) {
   document.getElementById("chat").classList.add("on");
   document.getElementById("chatBack").classList.add("on");
   chatState(Date.now());
-  resetChat();
+  backAt = back && back.k ? back : null;
+  resetChat(false, back && back.limit);
 }
 function followChat() {  // /clear and /resume give the same process a new session id: stay with it
   if (!chatId || !chatPid || sending || lastSessions.some(x => x.id === chatId)) return;
@@ -1299,10 +1300,35 @@ function followChat() {  // /clear and /resume give the same process a new sessi
   if (armed[old]) { armed[s.id] = armed[old]; delete armed[old]; }
   openChat(s.id);
 }
-function reopenChat() {  // after the page reloads itself for a new version
+// The open chat is noted when the page goes away, so that coming back to it (Back from another site, a reload, a page the
+// phone threw out of memory) shows the same chat, view, place and unsent text. history.state tells that a chat was open.
+let backTo = null, backAt = null;  // read at load and used by the first poll; the place, used by the first drawing
+try { if (history.state && history.state.chat) backTo = JSON.parse(sessionStorage.getItem("ccb-back") || "null"); } catch (e) {}
+function noteChat() {
+  if (backTo) return;  // leaving again before the chat was back: keep the note
+  try {
+    if (!chatId) return sessionStorage.removeItem("ccb-back");
+    const b = {id: chatId, mode: chatMode, limit: chatLimit, text: chatText.value};
+    if (backAt) { b.k = backAt.k; b.y = backAt.y; }
+    else if (!nearBottom()) {
+      const top = chatList.getBoundingClientRect().top, n = [...chatList.children].find(n => /^[mtqaewp]/.test(n.dataset.k || "") && n.getBoundingClientRect().bottom > top);
+      if (n) { b.k = n.dataset.k; b.y = n.offsetTop - chatList.scrollTop; }
+    }
+    sessionStorage.setItem("ccb-back", JSON.stringify(b));
+  } catch (e) {}
+}
+window.addEventListener("pagehide", noteChat);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") noteChat(); });
+function reopenChat() {  // after a reload, or for a tapped notification
   let id = null;
+  const b = backTo; backTo = null;
   try { id = sessionStorage.getItem("ccb-reopen"); sessionStorage.removeItem("ccb-reopen"); } catch (e) {}
-  if (id && !chatId && (isNew(id) || lastSessions.some(x => x.id === id))) openChat(id);
+  if (!id && b) id = b.id;
+  if (!id || chatId || !(isNew(id) || lastSessions.some(x => x.id === id))) return;
+  if (!b || b.id !== id) return openChat(id);
+  prefMode = b.mode;
+  if (b.text) (b.mode === "side" ? sideDrafts : drafts)[id] = b.text;
+  openChat(id, b);
 }
 // The line above the message box: what the session is doing, or that it waits for an answer
 function chatState(now) {
@@ -2326,9 +2352,9 @@ function setChatMode(m, user) {
 // "Loading" flash on every switch. A new chat clears at once; its "Loading" line shows only if loading is slow
 let resetPending = false;
 function unstale() { chatList.classList.remove("stale"); if (!resetPending) return false; resetPending = false; chatList.textContent = ""; return true; }
-function resetChat(keep) {
+function resetChat(keep, limit) {
   stopMedia();
-  chatData = null; chatQueue = []; chatLimit = CHAT_PAGE; chatOld = false;
+  chatData = null; chatQueue = []; chatLimit = limit || CHAT_PAGE; chatOld = false; if (keep) backAt = null;
   drawDialog(null);
   if (!keep) showForm(false);  // another view of the same chat keeps the box until its data says otherwise (no flicker)
   if (keep && chatList.querySelector("[data-k]")) { chatList.classList.add("stale"); resetPending = true; }
@@ -2381,6 +2407,12 @@ function drawRows(rows) {
   drawReps();
   if (bottom) {
     toBottom();
+    const b = first && rows[0].k !== "empty" && backAt;
+    if (b) {  // back to the place the chat was left at
+      backAt = null;
+      const n = [...chatList.children].find(n => n.dataset.k === b.k);
+      if (n) { chatList.scrollTop = n.offsetTop - b.y; if (!nearBottom()) chatDown.className = "on"; }
+    }
     if (first) anim(chatList, [{opacity: 0}, {opacity: 1}], 220);
     else if (fresh.length) {  // what was on screen glides up, and the new rows fade in below it
       const rise = Math.min(chatList.scrollHeight - height, 160), end = chatList.getBoundingClientRect().bottom;

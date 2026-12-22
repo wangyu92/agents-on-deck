@@ -2412,7 +2412,7 @@ class H(BaseHTTPRequestHandler):
                 body = fh.read()
             if name == "index.html":  # default language for devices that have not picked one
                 body = body.replace(b"__CCB_LANG__", LANG.encode()).replace(b"__CCB_CONFIG__", CONFIG.encode())
-            self._send(200, body, ctype)
+            self._send(200, body, ctype, "no-cache")  # not no-store: that keeps browsers from holding the page for Back
         else:
             self._send(404, "not found", "text/plain")
 
