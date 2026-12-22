@@ -1286,6 +1286,35 @@ def set_mark(sid, color):
     return 200, "ok"
 
 
+# Sessions sent to the resting list by hand, shared by every device: id -> the time (ms) of the reply that was on the
+# card then. A later reply is newer than that, so the session comes back by itself.
+RESTS_FILE = os.path.join(SL_DIR, "rests.json")
+
+
+def _rests():
+    d = _load(RESTS_FILE)
+    return {k: v for k, v in d.items() if isinstance(v, int)} if isinstance(d, dict) else {}
+
+
+def set_rest(sid, at):
+    """at: the reply time the page showed, not the clock: a reply that arrived since must not be hidden. 0 takes it back."""
+    now = int(time.time() * 1000)
+    if not _SID.match(sid) or type(at) is not int or not 0 <= at <= now + 60000:
+        return 400, "bad"
+    with _MARK_LOCK:
+        m = {k: v for k, v in _rests().items() if now - v < 30 * 86400000}
+        if at:
+            m[sid] = at
+        else:
+            m.pop(sid, None)
+        tmp = RESTS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(m, fh)
+        os.replace(tmp, RESTS_FILE)
+    _SNAP[0] = 0.0
+    return 200, "ok"
+
+
 def end_session(sid):
     mod, _ = _other(sid)
     if mod:
@@ -2073,7 +2102,8 @@ def snapshot():
             "newChat": [a for a, ok in (("claude", runner), ("codex", daemon), ("agy", agy_runner)) if ok and NEW_ON], "sessions": out,
             "uiVer": ui_ver, "api": _opt("api", api_money), "sec": _opt("sec", sec_summary), "mem": _opt("mem", nas_memory),
             "cpu": _opt("cpu", nas_cpu), "disk": _opt("disk", host_disk), "tokensToday": _opt("tokens", TOK.today),
-            "push": PUSH.public if PUSH else None, "marks": {k: v["c"] for k, v in _opt("marks", _marks, {}).items()}}
+            "push": PUSH.public if PUSH else None, "marks": {k: v["c"] for k, v in _opt("marks", _marks, {}).items()},
+            "rests": _opt("rests", _rests, {})}
 
 
 _SNAP_LOCK = threading.Lock()
@@ -2148,12 +2178,12 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename", "/api/cancel", "/api/side", "/api/push", "/api/end", "/api/mark"):
+        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename", "/api/cancel", "/api/side", "/api/push", "/api/end", "/api/mark", "/api/rest"):
             return self._send(404, "not found", "text/plain")
         bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
         if bad:
             return self._send(bad[0], bad[1], "text/plain")
-        if path not in ("/api/push", "/api/mark") and not self._can_send():  # a mark only colours a card
+        if path not in ("/api/push", "/api/mark", "/api/rest") and not self._can_send():  # these two only change how the board shows a session
             return self._send(403, "off", "text/plain")
         # Block cross-site posts: JSON, image or octet-stream only (forces a CORS preflight, which this server never approves) and same origin
         origin = self.headers.get("Origin", "")
@@ -2220,6 +2250,9 @@ class H(BaseHTTPRequestHandler):
                 return self._send(code, msg, "text/plain; charset=utf-8")
             if path == "/api/mark":
                 code, msg = set_mark(str(req["id"]), str(req.get("color") or ""))
+                return self._send(code, msg, "text/plain")
+            if path == "/api/rest":
+                code, msg = set_rest(str(req["id"]), req["at"])
                 return self._send(code, msg, "text/plain")
             if path == "/api/rename":
                 code, msg = rename(str(req["id"]), str(req["name"]))
