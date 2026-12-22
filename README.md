@@ -202,6 +202,7 @@ What you can do:
 - Side questions: the `Side` tab asks about the conversation without interrupting it. Claude Code answers in a copy of the conversation with the same model, can read files but not change them, and nothing reaches the session. Each question runs Claude Code once and counts against your plan usage. Follow-up questions carry the earlier ones; the chat is kept for 7 days. `Use in the message box` under an answer takes it to the main conversation. It does not share history with the terminal's `/btw` or the Claude app's side chat.
 - Replies: select text in the Messages view and press `Reply` below it. A reply box opens right below the quoted text. Collect several and send them together with your message, in the form the Claude app uses.
 - Pictures and files: use the `+` button (on Android it opens a menu: camera, photos, files), paste, or drop them on the chat (up to 6 per message). The browser shrinks pictures to 2000 px JPEG; other files go up unchanged, up to 50 MB each. They are deleted after 7 days. The message carries the file paths and Claude opens them with its Read tool.
+- Links in answers: on Android they open in a Chrome tab over the board, in the iOS home screen app in Safari. After Back from another page or a reload, the chat that was open returns with its view, reading position and unsent text.
 
 ## Codex
 
