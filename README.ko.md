@@ -143,7 +143,7 @@ tailscale serve --bg --https=443 http://127.0.0.1:8791
 - 구역: 확인 필요(빨강) > 방금 끝남(기본 2시간, 주황) > 작업 중(파랑) > 쉬는 중(작은 칩).
 - 확인 필요 카드: 승인 필요, 답 필요, 대화창 열림 등 기다리는 이유와 기다린 시간.
 - 카드: 세션 이름, 현재 도구, 한 줄 요약, 마지막 요청, 권한 모드, context %, 모델과 effort, 비용과 토큰, 메모리, 실행 중인 서브에이전트 수.
-- 화면 위쪽: 구역별 세션 수, 그 탭의 사용량(한도 막대와 지금 속도로 계산한 소진 예상 시각. Claude는 주간 한도와 오늘 토큰, Codex와 agy는 5시간과 주간 한도), 기기 상태(메모리, CPU, 디스크, API 잔액). 알림, 소리, 화면 꺼짐 방지 버튼은 세션 수 오른쪽의 설정 버튼 안에 있고, 하나라도 켜져 있으면 설정 버튼에 점이 붙습니다.
+- 화면 위쪽: 구역별 세션 수, 그 탭의 사용량(주간 한도를 7일 위의 선으로 그리고, 점선은 고르게 썼을 때입니다. 점선보다 빠르면 소진 예상 시각이 나옵니다. Codex와 agy는 5시간 한도도 글자로 나옵니다), 기기 상태 한 줄. 평소에는 '서버 정상'이고, 높은 항목이 있으면 그 항목이 나옵니다(메모리 65%, 스왑 50%, CPU 90%, 디스크 80%부터). 누르면 오늘 Claude 토큰, 메모리, CPU, 디스크, API 잔액이 펼쳐집니다. 선은 서버가 5분마다 남기는 이번 주 기록으로 그립니다. 처음 켤 때 그 전 날짜는 저장된 Claude statusline 파일과 Codex 기록으로 채우므로 덜 촘촘하고, agy는 처음 읽은 때부터 그립니다. 알림, 소리, 화면 꺼짐 방지 버튼은 세션 수 오른쪽의 설정 버튼 안에 있고, 하나라도 켜져 있으면 설정 버튼에 점이 붙습니다.
 - 탭: Claude, 그리고 Codex(`~/.codex`가 있을 때)와 agy(`~/.gemini/antigravity-cli`가 있을 때). 보고 있지 않은 탭에는 확인이 필요하거나 방금 끝난 세션 수가 붙습니다. `codex exec`와 `agy -p` 실행은 보여 주지 않습니다.
 - 카드의 Claude 버튼을 누르면 그 세션을 claude.ai/code나 Claude 앱에서 엽니다(원격 세션, 즉 Remote Control로 claude.ai에 연결된 세션일 때).
 - 카드를 누르면 그 세션의 화면이 열립니다.
@@ -298,7 +298,7 @@ Antigravity CLI(agy) 대화(`~/.gemini/antigravity-cli`)는 agy 탭에 나옵니
 | "세션 파일은 있지만 모든 프로세스가 꺼진 것으로 보입니다" | | Docker Desktop이나 macOS는 호스트 프로세스를 못 봄. [Docker 없이 실행 / macOS](#docker-없이-실행--macos) 참고 |
 | `start.sh`가 macOS나 Docker Desktop에서는 안 된다고 함 | | 같은 이유. Docker 없이 실행 |
 | `start.sh`가 "Not up after 2 minutes"를 찍음 | | `docker logs cc-board`를 봄 |
-| 한도 칸이 `—`, context %에 `~`가 붙음 | | statusline 훅이 없거나 아직 답이 없음(설치 2단계) |
+| 주간 한도가 `—`, context %에 `~`가 붙음 | | statusline 훅이 없거나 아직 답이 없음(설치 2단계) |
 | 입력칸 대신 한 줄 안내가 나옴 | | 이유가 적혀 있음: 보내기 꺼짐, `local` 모드, tmux 밖 세션, Codex 데몬 없음, tmux 없는 agy |
 | "상태판은 tmux를 거쳐 세션에 닿는데, 닿을 수 있는 tmux가 없습니다" | `notmux` | tmux 안에서 Claude Code를 띄움(`tmux new -s cc` 다음 `claude`) |
 | "이 세션의 tmux pane이 없습니다" | `nopane` | pane이 닫혔거나 다른 tmux 서버로 옮겨짐. tmux 안에서 세션을 다시 띄움 |

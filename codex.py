@@ -317,6 +317,27 @@ def limits():
         return val
 
 
+def week_points(since):
+    """[(time, used %, window end)] of the weekly limit, from every token_count since then. Reads whole files: run once."""
+    out = []
+    with _LOCK:
+        files = [f for f, m in _files() if m >= since]
+    for f in files:
+        try:
+            with open(f, "rb") as fh:
+                for raw in fh:
+                    if b'"rate_limits"' not in raw or b'"primary":{' not in raw:
+                        continue
+                    d = json.loads(raw)
+                    rl, at = d["payload"]["rate_limits"], (_ms(d.get("timestamp")) or 0) / 1000
+                    for w in (rl.get("primary"), rl.get("secondary")):
+                        if at and isinstance(w, dict) and (w.get("window_minutes") or 0) > 600 and w.get("resets_at") and isinstance(w.get("used_percent"), (int, float)):
+                            out.append((at, w["used_percent"], w["resets_at"]))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return out
+
+
 def conversation(path, limit=40):
     """The last `limit` messages, in the same form as transcript.conversation."""
     with _LOCK:

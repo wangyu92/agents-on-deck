@@ -102,7 +102,7 @@ Where data leaves the machine:
    ~/cc-board/start.sh
    ```
    Run it as the user who owns `~/.claude`, not as root; that user must be in the `docker` group. `start.sh` stops with a message on macOS and on Docker Desktop.
-2. Hook it into your Claude Code statusline (recommended). The statusline is the line Claude Code draws under its input box; Claude Code passes it a JSON with context %, cost, limits, model and effort, and this is the only place those values come from. Without the hook, the limit bars show `—`, cost is missing, and context % is an estimate (marked `~`). In `~/.claude/settings.json`:
+2. Hook it into your Claude Code statusline (recommended). The statusline is the line Claude Code draws under its input box; Claude Code passes it a JSON with context %, cost, limits, model and effort, and this is the only place those values come from. Without the hook, the weekly limit shows `—`, cost is missing, and context % is an estimate (marked `~`). In `~/.claude/settings.json`:
    ```json
    "statusLine": {"type": "command", "command": "~/cc-board/hooks/statusline-tee.sh ~/.claude/statusline.sh"}
    ```
@@ -143,7 +143,7 @@ Without `serve`, in userspace mode, `http://<machine name>:8791` on the tailnet 
 - Sections: Needs you (red) > Just finished (2 h by default, orange) > Working (blue) > Idle (small chips).
 - Needs-you cards say why the session is waiting (approval, an answer, an open dialog) and for how long.
 - Cards show the session name, the running tool, a one-line summary, the last prompt, the permission mode, context %, model and effort, cost and tokens, memory, and the number of running subagents.
-- The header shows counts, then the tab's own usage (limit bars with when you would run out at the current pace; Claude shows its weekly limit and today's tokens, Codex and agy their 5-hour and weekly limits), then the machine (memory, CPU, disk, API balance). The alert, sound and keep-awake buttons sit behind the settings button at the right of the counts; a dot on it means one of them is on.
+- The header shows counts, then the tab's own usage (the weekly limit as a line over its seven days, with even use dashed and, at a faster pace, when you would run out; Codex and agy add their 5-hour limit), then the machine in one line: OK, or what is high (memory from 65%, swap from 50%, CPU from 90%, disk from 80%). Tap it for today's Claude tokens, memory, CPU, disk and the API balance. The line is drawn from readings the server keeps for the current week (every 5 minutes); on the first start, days before that are filled in from saved Claude statusline files and Codex's own records, so they are coarser, and agy's line starts at its first reading. The alert, sound and keep-awake buttons sit behind the settings button at the right of the counts; a dot on it means one of them is on.
 - Tabs: Claude, plus Codex (if `~/.codex` exists) and agy (if `~/.gemini/antigravity-cli` exists). A tab you are not on shows how many of its sessions need you or just finished. `codex exec` and `agy -p` runs are not shown.
 - The Claude button on a card opens that session on claude.ai/code or in the Claude app (for remote sessions, the ones connected to claude.ai through Remote Control).
 - Tapping a card opens the session's views:
@@ -298,7 +298,7 @@ Errors from sending appear on screen as sentences; the word in the second column
 | "Session files exist but every process looks stopped" | | Docker Desktop or macOS cannot see host processes; see [Running without Docker / macOS](#running-without-docker--macos) |
 | `start.sh` says macOS or Docker Desktop cannot run cc-board | | The same reason; run it without Docker |
 | `start.sh` says "Not up after 2 minutes" | | Read `docker logs cc-board` |
-| Limit boxes show `—`, context % starts with `~` | | The statusline hook is not set up, or no reply came yet (Install step 2) |
+| The weekly limit shows `—`, context % starts with `~` | | The statusline hook is not set up, or no reply came yet (Install step 2) |
 | A line instead of the message box | | It names the reason: sending off, `local` mode, session outside tmux, no Codex daemon, or agy without a tmux runner |
 | "The board reaches sessions through tmux, and none is reachable" | `notmux` | Start Claude Code inside tmux (`tmux new -s cc`, then `claude`) |
 | "The tmux pane of this session is gone" | `nopane` | The pane was closed or moved to another tmux server; restart the session in tmux |

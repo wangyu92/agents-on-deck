@@ -1974,6 +1974,59 @@ def plan_limits(saved):
     return out or None
 
 
+# How the weekly limit was used up, for the line in the header: {agent: {"end": window end, "pts": [[time, %], ...]}}.
+# One point for each whole percent, for the current window only. A thread adds to it, so it also grows with no page open
+HIST_FILE = os.path.join(SL_DIR, "limit-history.cache")
+_HIST = {}
+
+
+def _hist_add(agent, rows):
+    """rows: [(time, used %, window end)]. The highest value so far counts: an idle session can save old numbers again."""
+    rows = [r for r in rows if r[2] and isinstance(r[1], (int, float))]
+    if not rows:
+        return
+    h = _HIST.get(agent) or {"end": 0, "pts": []}
+    end = max(r[2] for r in rows)
+    if end > h["end"] + 600:  # a new window; ends a few minutes apart are the same one
+        h = {"end": end, "pts": []}
+    new = [[int(t), int(p)] for t, p, e in rows if abs(e - h["end"]) <= 600 and t >= h["end"] - _WINDOW["seven_day"]]
+    pts = []
+    for t, p in sorted(h["pts"] + new):
+        if not pts or p > pts[-1][1]:
+            pts.append([t, p])
+    _HIST[agent] = {"end": h["end"], "pts": pts}
+
+
+def _hist_step(first=False):
+    was, rows = json.dumps(_HIST), []
+    for f in glob.glob(os.path.join(SL_DIR, "*.json")):
+        o = ((_load(f) or {}).get("rate_limits") or {}).get("seven_day")
+        if isinstance(o, dict):
+            rows.append((os.path.getmtime(f), o.get("used_percentage"), o.get("resets_at")))
+    _hist_add("claude", rows)
+    if first:  # Codex keeps every reading in its own files
+        _hist_add("codex", codex.week_points(time.time() - _WINDOW["seven_day"]))
+    for name, o in _other_limits().items():
+        w = (o or {}).get("seven_day") or {}
+        at = o.get("at") if o else None
+        at = at / 1000 if isinstance(at, (int, float)) else agy._iso_sec(at or "")
+        if at:
+            _hist_add(name, [(at, w.get("used_percentage"), w.get("resets_at"))])
+    if json.dumps(_HIST) != was:
+        with open(HIST_FILE + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump(_HIST, fh)
+        os.replace(HIST_FILE + ".tmp", HIST_FILE)
+
+
+def _hist_watch():
+    _HIST.update(_load(HIST_FILE) or {})
+    first = True
+    while True:
+        _opt("limit history", lambda: _hist_step(first))
+        first = False
+        time.sleep(300)
+
+
 _OPT_ERR = {}  # part name -> last error printed, so a part that keeps failing logs once, not every poll
 
 
@@ -2066,7 +2119,7 @@ def snapshot():
     # why a part of the board is empty, for the page to explain (other files in SL_DIR lack session_id)
     diag = {"sessDir": os.path.isdir(SESS_DIR), "sessFiles": len(files), "alive": n_alive,
             "statusline": sum(isinstance(x, dict) and "session_id" in x for x in saved), "tmux": runner}
-    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _opt("limits", _other_limits, {}),
+    return {"now": int(time.time() * 1000), "limits": limits, "otherLimits": _opt("limits", _other_limits, {}), "limitHist": dict(_HIST),
             "agentModels": _opt("models", agent_models, {}), "agyRemote": _agy_remote(),
             "codexRemote": _opt("codex remote", codexctl.remote_enabled, False), "codexHost": _opt("codex host", codexctl.host_id),
             "codexDaemon": daemon, "agyRunner": agy_runner, "diag": diag,
@@ -2392,6 +2445,7 @@ if __name__ == "__main__":
     if PREWARM:
         threading.Thread(target=_prewarm_flows, daemon=True).start()
     threading.Thread(target=_clean_pictures, daemon=True).start()
+    threading.Thread(target=_hist_watch, daemon=True).start()
     try:
         agyctl.install(os.path.join(HERE, "agy_job.py"))
     except OSError as e:
