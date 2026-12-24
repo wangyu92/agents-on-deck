@@ -200,8 +200,10 @@ def _chat_items(raw, off):
     """Chat items of one transcript line: [{"k", "role": "user"|"assistant"|"tool"|"note"|"cmd"|"out", "text", "at"}].
     "k" comes from the line's place in the file, so an item keeps the same key between requests."""
     queued = b'"queued_command"' in raw
-    if b'"type":"tool_result"' in raw or not (queued or b'"local_command"' in raw or b'"type":"user"' in raw or b'"type":"assistant"' in raw):
-        return []  # tool results can be megabytes each: skip them without parsing
+    if b'"type":"tool_result"' in raw:
+        return _seen(raw, off) if b'"type":"image"' in raw else []  # results can be megabytes each: skip them without parsing
+    if not (queued or b'"local_command"' in raw or b'"type":"user"' in raw or b'"type":"assistant"' in raw):
+        return []
     try:
         d = json.loads(raw)
     except ValueError:
@@ -261,6 +263,20 @@ def _chat_items(raw, off):
     return out
 
 
+def _seen(raw, off):
+    """Pictures a tool gave Claude (a picture it read, a screenshot it took), as one "seen" item."""
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return []
+    c = (d.get("message") or {}).get("content")
+    if d.get("type") != "user" or d.get("isSidechain") or d.get("isMeta") or not isinstance(c, list):
+        return []
+    imgs = ["%d.%d.%d" % (off, i, j) for i, b in enumerate(c) if isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("content"), list)
+            for j, x in enumerate(b["content"]) if isinstance(x, dict) and x.get("type") == "image"]
+    return [{"k": off * 16, "role": "seen", "text": "", "at": d.get("timestamp"), "imgs": imgs}] if imgs else []
+
+
 def _sent_files(block):
     """Paths in a SendUserFile call (Claude handing files to the user)."""
     inp = block.get("input")
@@ -270,7 +286,7 @@ def _sent_files(block):
 
 def media(path, ref):
     """What a "ref" of a chat item points to: ("data", media type, base64 text) for a picture stored in the transcript,
-    ("file", path) for a file Claude sent, or None. Only these two can be reached, so no other file is ever served."""
+    ("file", path) for a file Claude sent, or None. Only these can be reached, so no other file is ever served."""
     off, i, j = map(int, ref.split("."))
     with open(path, "rb") as fh:
         if off:
@@ -283,6 +299,9 @@ def media(path, ref):
     b = c[i] if isinstance(c, list) and i < len(c) else None
     if not isinstance(b, dict):
         return None
+    if b.get("type") == "tool_result" and d.get("type") == "user":  # a picture a tool gave Claude
+        got = b.get("content")
+        b = got[j] if isinstance(got, list) and j < len(got) and isinstance(got[j], dict) else {}
     if b.get("type") == "image" and d.get("type") != "assistant":
         src = b.get("source") or {}
         return ("data", src.get("media_type"), src["data"]) if src.get("type") == "base64" else None
@@ -358,14 +377,22 @@ def conversation(path, limit=40, seconds=3.0):
                     first = i
                     break
         more = first > 0 or st["start"] > 0
-        out = []
+        out, run = [], {}  # run: the "tool" line and the "seen" pictures of the tool calls since the last other item
         for m in items[first:]:
-            if m["role"] == "tool" and out and out[-1]["role"] == "tool":  # one line per run of tool calls
-                if len(out[-1]["text"]) < 1500:
-                    out[-1]["text"] += " · " + m["text"]
-                out[-1]["n"] += 1
+            x = run.get(m["role"])
+            if m["role"] not in ("tool", "seen"):
+                run = {}
+                out.append(dict(m))
+            elif x is None:
+                x = run[m["role"]] = dict(m, n=1, **({"imgs": list(m["imgs"])} if m["role"] == "seen" else {}))
+                out.append(x)
+            elif m["role"] == "seen":
+                x["imgs"] += m["imgs"]
+                x["n"] += 1
             else:
-                out.append(dict(m, n=1) if m["role"] == "tool" else dict(m))
+                if len(x["text"]) < 1500:
+                    x["text"] += " · " + m["text"]
+                x["n"] += 1
         return {"messages": out, "more": more}
 
 

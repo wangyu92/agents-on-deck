@@ -1,0 +1,8 @@
+#!/bin/sh
+# Lets the board show Office files as pages. Copy to ~/.config/cc-board/office2pdf on the host and make it executable.
+# Called as: office2pdf IN OUT.pdf (IN has a plain name such as 3f2a....pptx). It has 55 seconds; needs LibreOffice here.
+set -e
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+soffice "-env:UserInstallation=file://$d/profile" --headless --convert-to pdf --outdir "$d" "$1"
+mv "$d"/*.pdf "$2"

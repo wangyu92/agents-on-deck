@@ -6,7 +6,7 @@ It merges three data sources.
 2. ~/.cache/cc-board/*.json   : copies of the statusline JSON (context %, cost, plan limits, model, effort)
 3. ~/.claude/projects/*/<id>.jsonl : end of the transcript (summary, last prompt, running tool, last reply)
 """
-import base64, glob, hmac, io, json, os, re, secrets, shlex, shutil, subprocess, sys, threading, time, unicodedata, uuid
+import base64, glob, hashlib, hmac, io, json, os, re, secrets, shlex, shutil, subprocess, sys, threading, time, unicodedata, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import unquote
 
@@ -697,6 +697,60 @@ INLINE = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": 
           **{x: "text/plain; charset=utf-8" for x in ("txt", "md", "csv", "tsv", "json", "log", "py", "js", "css", "sh", "yml", "yaml", "tex", "c", "h")}}
 
 
+# Office files are shown as PDF pages. The conversion is a program of the user's own, ~/.config/cc-board/office2pdf IN OUT.pdf,
+# run on the host like the agy jobs (docs/office2pdf.example uses LibreOffice). Without it these files can only be downloaded.
+OFFICE_CMD = os.path.join(HOME, ".config", "cc-board", "office2pdf")
+OFFICE_DIR = os.path.join(SL_DIR, "office")  # same path inside and outside the container
+OFFICE = ("pptx", "ppt", "docx", "doc", "xlsx", "xls", "odt", "odp", "ods", "rtf", "hwp", "hwpx")
+OFFICE_SECS = 55
+_OFFICE_LOCK = threading.Lock()  # one conversion at a time
+
+
+def _ext(name):
+    return name.rpartition(".")[2].lower() if "." in name else ""
+
+
+def _view(name):
+    """How the page shows a file: image, audio, video, pdf, office (converted to PDF), html, md, text, or "" for download only."""
+    e, t = _ext(name), _media_type(name)
+    if e in OFFICE:
+        return "office" if SEND_MODE != "off" and os.access(OFFICE_CMD, os.X_OK) else ""
+    return "pdf" if e == "pdf" else "html" if e in ("html", "htm") else "md" if e == "md" else "" if t == "application/octet-stream" else t.split("/")[0]
+
+
+def office_pdf(path, real):
+    """The PDF made from an Office file, kept until UP_DAYS after its last use. None when it could not be made."""
+    st = os.stat(real)
+    base = os.path.join(OFFICE_DIR, hashlib.sha256(("%s %d %d" % (path, st.st_mtime_ns, st.st_size)).encode()).hexdigest()[:32])
+    pdf, src, done = base + ".pdf", base + "." + _ext(path), base + ".done"
+    with _OFFICE_LOCK:
+        if os.path.isfile(pdf):
+            os.utime(pdf)
+            return pdf
+        tmux, _ = _side_runner(None)
+        if not tmux:
+            return None
+        os.makedirs(OFFICE_DIR, mode=0o700, exist_ok=True)
+        try:
+            shutil.copyfile(real, src)  # under a plain name: the file's own name never reaches a shell
+            q = shlex.quote
+            tmux("run-shell", "-b", "timeout %d %s %s %s > %s 2>&1 < /dev/null && mv %s %s; touch %s" % (
+                OFFICE_SECS, q(OFFICE_CMD), q(src), q(base + ".tmp.pdf"), q(base + ".log"), q(base + ".tmp.pdf"), q(pdf), q(done)))
+            end = time.time() + OFFICE_SECS + 3
+            while time.time() < end and not os.path.exists(done):
+                time.sleep(0.2)
+        finally:
+            for x in (src, done, base + ".tmp.pdf"):
+                try:
+                    os.remove(x)
+                except OSError:
+                    pass
+        if os.path.isfile(pdf):
+            return pdf
+        print("office2pdf failed, see", base + ".log", flush=True)
+        return None
+
+
 def _media_type(name):
     return INLINE.get(name.rpartition(".")[2].lower(), "application/octet-stream")
 
@@ -723,7 +777,7 @@ def _with_media(sid, jp, messages):
         elif m["role"] == "file":
             pid, files = pid or _pid_of(sid), []
             for f in m["files"]:
-                g = {"name": f["name"], "kind": _media_type(f["name"]).split("/")[0]}
+                g = {"name": f["name"], "kind": _media_type(f["name"]).split("/")[0], "type": _media_type(f["name"]).split(";")[0], "view": _view(f["name"])}
                 try:
                     got = transcript.media(jp, f["ref"])
                     real = _host_path(pid, got[1]) if got and pid else None
@@ -811,6 +865,10 @@ def _clean_pictures():
             for name in os.listdir(SIDE_DIR) if os.path.isdir(SIDE_DIR) else []:  # side chats after a week, files of answers left behind
                 path, age = os.path.join(SIDE_DIR, name), time.time() - os.path.getmtime(os.path.join(SIDE_DIR, name))
                 if age > (UP_DAYS * 86400 if name.endswith(".json") else SIDE_SECS * 2):
+                    os.remove(path)
+            for name in os.listdir(OFFICE_DIR) if os.path.isdir(OFFICE_DIR) else []:
+                path = os.path.join(OFFICE_DIR, name)
+                if time.time() - os.path.getmtime(path) > UP_DAYS * 86400:
                     os.remove(path)
         except OSError as e:
             print("pictures:", repr(e)[:200], flush=True)
@@ -2368,13 +2426,19 @@ class H(BaseHTTPRequestHandler):
                 name, ctype, fh = "picture", got[1], io.BytesIO(base64.b64decode(got[2]))
                 if ctype not in ("image/png", "image/jpeg", "image/gif", "image/webp"):
                     ctype = "application/octet-stream"
+                name += {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}.get(ctype, "")
                 size = len(fh.getbuffer())
             elif got:
                 real = _host_path(pid, got[1])
+                name = os.path.basename(got[1])
+                if real and os.path.isfile(real) and q.get("pdf") and _view(name) == "office":
+                    real, name = office_pdf(got[1], real), name + ".pdf"
+                    if not real:
+                        return self._send(502, "convert", "text/plain")
                 if real and os.path.isfile(real):
-                    name, ctype, fh = os.path.basename(got[1]), _media_type(got[1]), open(real, "rb")
+                    ctype, fh = _media_type(name), open(real, "rb")
                     size = os.fstat(fh.fileno()).st_size
-        except (OSError, ValueError, KeyError, TypeError) as e:
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as e:
             print("media:", repr(e)[:200], flush=True)
         if not fh:
             return self._send(404, "not found", "text/plain")
@@ -2398,7 +2462,7 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(b - a + 1))
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Cache-Control", "private, max-age=600")
-            self.send_header("Content-Disposition", "%s; filename*=UTF-8''%s" % ("attachment" if ctype == "application/octet-stream" else "inline", quote(name)))
+            self.send_header("Content-Disposition", "%s; filename*=UTF-8''%s" % ("attachment" if ctype == "application/octet-stream" or q.get("dl") else "inline", quote(name)))
             if ctype.startswith(("text/", "image/svg")):  # a page Claude made must not run as part of the board, where the key is stored
                 self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-popups")
             self.end_headers()
@@ -2478,6 +2542,14 @@ class H(BaseHTTPRequestHandler):
             jp = cp or _find_jsonl(sid)
             body = {"turns": flow(sid, jp, live[sid] == "busy", mod.turns if cp else transcript.turns) if jp else [], "summaries": SUM is not None}
             self._send(200, json.dumps(body, ensure_ascii=False), "application/json; charset=utf-8")
+        elif path.startswith("/pdfjs/"):  # the PDF viewer, loaded when a PDF is opened; the version is in the path
+            real = os.path.realpath(os.path.join(HERE, path[1:]))
+            if not real.startswith(os.path.join(os.path.realpath(HERE), "pdfjs") + os.sep) or not os.path.isfile(real):
+                return self._send(404, "not found", "text/plain")
+            with open(real, "rb") as fh:
+                body = fh.read()
+            ctype = {"mjs": "text/javascript; charset=utf-8", "js": "text/javascript; charset=utf-8", "wasm": "application/wasm"}.get(_ext(real), "application/octet-stream")
+            self._send(200, body, ctype, "public, max-age=31536000, immutable")
         elif path in STATIC:
             name, ctype = STATIC[path]
             with open(os.path.join(HERE, name), "rb") as fh:
