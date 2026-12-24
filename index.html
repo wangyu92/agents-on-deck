@@ -336,7 +336,8 @@ html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out inf
 .msg.md th { background:color-mix(in srgb, var(--text) 6%, transparent); }  /* a tint, since --card2 can be the bubble colour */
 .msg.md blockquote { border-left:3px solid var(--line); padding-left:8px; color:var(--sub); }
 .msg.md hr { border:0; border-top:1px solid var(--line); margin:8px 0; }
-.msg.md a { color:var(--busy); }
+.msg.md a { color:var(--busy); } .msg a { overflow-wrap:anywhere; } .msg.user a, .msg.out a { color:inherit; text-decoration:underline; }
+.msg.md code a, .plain a { color:inherit; text-decoration:underline; text-underline-offset:2px; }
 .msg.md .lnk { text-decoration-line:underline; text-decoration-style:dotted; }  /* a path or name that is not a web link */
 .msg.pend { opacity:.75; } .pendrow { display:flex; align-items:center; gap:10px; }
 #chat .pendrow button { margin-left:auto; min-height:36px; padding:0 14px; font:inherit; font-size:14px; border:1px solid currentColor; border-radius:8px; background:none; color:inherit; } #chat .pendrow button:disabled { opacity:.5; }
@@ -1685,12 +1686,42 @@ function mdInline(t) {
   const codes = [], urls = [];
   const url = u => "\u0001" + (urls.push(u) - 1) + "\u0001";  // a link target is kept out of the bold and italic rules (/a/__init__.py, a*b)
   t = mdEsc(t).replace(/`([^`]+)`/g, (_, c) => "\u0000" + (codes.push(c) - 1) + "\u0000");
-  t = t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, x, u) => '<a href="' + url(u) + '" target="_blank" rel="noopener noreferrer">' + x + "</a>")
+  t = t.replace(/&lt;(https?:\/\/(?:(?!&gt;)\S)+)&gt;/g, "$1")  // <https://...>
+       .replace(/\[((?:[^\[\]]|\[[^\[\]]*\])+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)(?:\s+&quot;[^\n]*?&quot;)?\)/g, (_, x, u) => '<a href="' + url(u) + '" target="_blank" rel="noopener noreferrer">' + x + "</a>")
        .replace(/\[([^\]]+)\]\(((?:file|vscode|cursor):[^\s)]+|\/[^\s)]*)\)/g, (_, x, u) => '<span class="lnk" title="' + url(u) + '">' + x + "</span>")  // a local path: shown, not followed
+       .replace(/https?:\/\/[^\s<*~\u0000\u0001]+/g, url)  // a bare address: linkify() makes it a link
        .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^\w])__([^_]+)__(?!\w)/g, "$1<b>$2</b>")  // not inside a word: __init__.py
        .replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/g, "$1<i>$2</i>")
        .replace(/~~([^~]+)~~/g, "<s>$1</s>");
   return t.replace(/\u0001(\d+)\u0001/g, (_, i) => urls[i]).replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[i] + "</code>");
+}
+// Addresses written as plain text, also in code, become links. Works on the finished nodes, so nothing is parsed as HTML.
+// Hangul belongs to an address only right after / = _ + -, so the particle in "https://a.org에서" stays outside.
+const ADDR = /(^|[^\w@.\/:-])(https?:\/\/(?:[\/=_+-][가-힣]+|[\w\-.~:\/?#\[\]@!$&'()*+,;=%])+|(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+(?:com|net|org|edu|gov|kr|dev|io|ai)(?![\w@:-]|\.\w)(?:\/[\w\-.~:\/?#@!$&'()*+,;=%]*)?)/gi;
+const PARTICLE = /\/(?:에서|에는|에도|에|으로|로|은|는|이|가|을|를|의|와|과|도|입니다|이다|이고|이며)$/;
+function linkify(root) {
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
+  while (w.nextNode()) if (/https?:\/\/|\.[a-z]{2}/i.test(w.currentNode.nodeValue) && !w.currentNode.parentElement.closest("a, button, time, .lnk")) nodes.push(w.currentNode);
+  for (const n of nodes) {
+    const t = n.nodeValue, f = document.createDocumentFragment(), pre = !!n.parentElement.closest("pre");
+    let at = 0, m;
+    ADDR.lastIndex = 0;
+    while ((m = ADDR.exec(t))) {
+      const from = m.index + m[1].length, full = /^https?:/i.test(m[2]);
+      if (/[<{…]/.test(t[ADDR.lastIndex] || "")) continue;  // a pattern such as https://host/<id>
+      let u = m[2].replace(PARTICLE, "/"), v;
+      do {  // the end of the sentence is not part of it
+        v = u; u = u.replace(/[.,;:!?'*~]+$/, "");
+        if (/\)$/.test(u) && u.split(")").length > u.split("(").length || /\]$/.test(u) && u.split("]").length > u.split("[").length) u = u.slice(0, -1);
+      } while (u !== v);
+      ADDR.lastIndex = from + u.length;
+      if (full ? !/^https?:\/\/[\w[]/i.test(u) : pre) continue;  // without https:// only outside code blocks
+      const a = el("a", "", u); a.href = full ? u : "https://" + u; a.target = "_blank"; a.rel = "noopener noreferrer";
+      f.append(t.slice(at, from), a); at = from + u.length;
+    }
+    if (at) { f.append(t.slice(at)); n.replaceWith(f); }
+  }
+  return root;
 }
 const ITEM = /^\s*([-*+]|\d+[.)])\s+/;
 function mdRender(src) {
@@ -1985,9 +2016,9 @@ async function sideAct(what) {
 function sideRows(data) {
   const rows = [], items = data.items || [];
   items.forEach(x => {
-    rows.push({k: "q" + x.at, sig: x.q, make: () => { return msgFoot(el("div", "msg user", x.q), x.at, x.q); }});
+    rows.push({k: "q" + x.at, sig: x.q, make: () => { return msgFoot(linkify(el("div", "msg user", x.q)), x.at, x.q); }});
     if (x.a) rows.push({k: "a" + x.at, sig: x.a, make: () => {
-      const d = el("div", "msg assistant md"); d.innerHTML = mdRender(x.a);
+      const d = el("div", "msg assistant md"); d.innerHTML = mdRender(x.a); linkify(d);
       const b = el("button", "tomain", T.sideToMain); b.type = "button";
       b.onclick = () => { drafts[chatId] = (drafts[chatId] ? drafts[chatId] + "\n\n" : "") + T.sideMain(x.q, x.a); setChatMode("raw", true); chatText.focus(); };
       d.append(b); return msgFoot(d, null, x.a);
@@ -2588,7 +2619,7 @@ async function vFill(s, f) {
       vWait(s);
       const r = await fetch(f.url); if (!r.ok) throw new Error(r.status);
       const all = await r.text(), cut = all.length > 300000, t = cut ? all.slice(0, 300000) : all, box = el("div", "vtext");
-      if (f.view === "md") { const d = el("div", "msg assistant md"); d.innerHTML = mdRender(t.replace(/^---\n[\s\S]*?\n---\n/, "")); box.append(d); } else box.append(el("pre", "plain", t));
+      if (f.view === "md") { const d = el("div", "msg assistant md"); d.innerHTML = mdRender(t.replace(/^---\n[\s\S]*?\n---\n/, "")); box.append(linkify(d)); } else box.append(t.length < 3e5 ? linkify(el("pre", "plain", t)) : el("pre", "plain", t));
       if (cut) box.append(el("p", "", T.vCut));
       s.replaceChildren(box);
     } else vBad(s, f, T.vNone);
@@ -2730,11 +2761,11 @@ function rawRow(m) {
     const t = m.kind === "compact" ? T.noteCompact : m.kind === "stop" ? T.noteStop : T.noteTask + (m.text ? ": " + m.text : "");
     return el("div", "note", t + (m.at ? " · " + hm(m.at) : ""));
   }
-  if (m.role === "out") return el("div", "msg out", m.text);
+  if (m.role === "out") return linkify(el("div", "msg out", m.text));
   if (m.role === "cmd") return msgFoot(el("div", "msg user cmd", m.text), m.at, m.text);
   if (m.role === "tool") return el("div", "msg tool", m.n > 1 ? T.tools(m.n) + ": " + m.text : m.text);
-  if (m.role === "assistant") { d = el("div", "msg assistant md"); d.innerHTML = mdRender(m.text); d.querySelectorAll("p, li, h1, h2, h3, h4, pre, table").forEach((n, i) => { n.dataset.b = i; }); }
-  else d = userText(el("div", "msg user"), m.text);
+  if (m.role === "assistant") { d = el("div", "msg assistant md"); d.innerHTML = mdRender(m.text); linkify(d); d.querySelectorAll("p, li, h1, h2, h3, h4, pre, table").forEach((n, i) => { n.dataset.b = i; }); }
+  else d = linkify(userText(el("div", "msg user"), m.text));
   if (m.imgs) { const p = el("div", "pics"); p.append(...m.imgs.map((u, i) => picButton(asPics(m.imgs), i))); d.prepend(p); }
   if (m.pics) d.prepend(picRow(m.pics));
   return msgFoot(d, m.at, m.role === "assistant" ? m.text : null);
@@ -2755,7 +2786,7 @@ function drawRaw(id) {
   const same = (p, q) => p.pics.length ? q.pics.includes(p.pics[0]) : squash(p.text) === squash(q.text);
   const shown = wait.map(p => { const i = left.findIndex(q => same(p, q)); return {...p, q: i < 0 ? "" : left.splice(i, 1)[0].q}; });
   left.forEach(q => shown.push({...q, at: q.q}));
-  shown.forEach(p => rows.push({k: "p" + p.at, sig: p.q + (canceling === p.q ? "c" : ""), make: () => { const d = userText(el("div", "msg user pend"), p.text); if (p.pics.length) d.prepend(picRow(p.pics)); const f = el("div", "pendrow"); f.append(el("time", "", (isOther(chatId) ? T.sendPendOther : T.sendPend))); if (p.q) f.append(cancelButton(id, p)); d.append(f); return d; }}));
+  shown.forEach(p => rows.push({k: "p" + p.at, sig: p.q + (canceling === p.q ? "c" : ""), make: () => { const d = linkify(userText(el("div", "msg user pend"), p.text)); if (p.pics.length) d.prepend(picRow(p.pics)); const f = el("div", "pendrow"); f.append(el("time", "", (isOther(chatId) ? T.sendPendOther : T.sendPend))); if (p.q) f.append(cancelButton(id, p)); d.append(f); return d; }}));
   if (!rows.length) rows.push({k: "empty", sig: "", make: () => el("div", "empty", T.chatEmpty)});
   drawRows(rows);
 }
