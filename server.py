@@ -993,7 +993,7 @@ def _model_step(want, ver):
         if at is not None:
             return None if cur == at else "Up" if cur is None or cur > at else "Down"  # None: on "More models", the last line
         if len(ends) == 2:
-            if want is not None:
+            if want is not None and time.time() - _ROWS.get(ver, {"at": 0})["at"] > 60:  # not when it was read just now
                 _ROWS.pop(ver, None)  # the page showed an old list: it reads a new one next time
             raise _Stop("nochoice" if want is not None else "read")
         return "Up" if "bottom" in ends else "Down"
@@ -1571,15 +1571,42 @@ def _new_place(tmux):
     return ["new-window", "-d", "-t", "=" + sess + ":"]
 
 
-def claude_new(text, pics):
-    """Start a Claude Code session in a new tmux pane and send it the first message. Returns (status, body); success
-    answers {"id": session id}."""
+def new_rows():
+    """(status, the /model list for a new chat): the list read last. Only when none was ever read, an idle session's
+    dialog is opened for it."""
+    if not _ROWS:
+        for x in map(_load, glob.glob(os.path.join(SESS_DIR, "*.json"))):
+            if x and x.get("status") == "idle" and x.get("tmux") and isinstance(x.get("pid"), int) and alive(x["pid"]):
+                return model_rows(str(x.get("sessionId")))
+        return 409, None
+    return 200, max(list(_ROWS.values()), key=lambda r: r["at"])["rows"]
+
+
+def _new_options(sid, model, effort):
+    """Model and effort of a session just started, before its first message. Returns None, or the code word of what failed."""
+    if model:
+        _, rows = model_rows(sid)  # reads this version's list if it is not known yet, so the next new chat shows it
+        if rows and model not in [x["name"] for x in rows]:
+            return "nochoice"
+    for what, value in (("model", model), ("effort", effort)):
+        if value:
+            code, msg = set_option(sid, what, value)
+            if code != 200:
+                return msg
+    return None
+
+
+def claude_new(text, pics, model="", effort=""):
+    """Start a Claude Code session in a new tmux pane, set the model and effort asked for ("" leaves them as the user's
+    settings have them) and send it the first message. Returns (status, body); success answers {"id": session id}."""
     text = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
     text = "".join(c for c in text if c == "\n" or c.isprintable() or c in "\u200d\ufe0f").strip()
     if not (text or pics) or len(text) > TEXT_MAX or len(pics) > PICS_MAX:
         return 400, "length"
     if None in (_picture_path(p) for p in pics):
         return 400, "nopic"
+    if (model and not re.match(r"[\w .()-]{1,60}$", model)) or (effort and effort not in EFFORTS):
+        return 400, "nochoice"
     if not _NEW_LOCK.acquire(blocking=False):
         return 409, "newbusy"
     pane = None
@@ -1620,6 +1647,14 @@ def claude_new(text, pics):
             word = str(e) if isinstance(e, ValueError) else ""
             return 500, word if word in ("newdialog", "nosession", "noinput") else "tmux"
         time.sleep(0.5)
+        bad = _new_options(sid, model, effort)
+        if bad:  # not sent with another model than the one chosen: close the pane made here and say why
+            print("new claude: %s / %s: %s" % (model, effort, bad), flush=True)
+            try:
+                tmux("kill-pane", "-t", pane)
+            except (subprocess.SubprocessError, OSError):
+                pass
+            return 409, bad
         code, msg = send_text(sid, text, pics)
         _SNAP[0] = 0.0
         if code != 200:
@@ -2303,7 +2338,7 @@ class H(BaseHTTPRequestHandler):
         if sid.startswith("new:") and not NEW_ON:
             return self._send(403, "newoff", "text/plain")
         if sid == "new:claude":
-            code, msg = claude_new(text, pics)
+            code, msg = claude_new(text, pics, str(req.get("model") or ""), str(req.get("effort") or ""))
             return self._send(code, msg, "text/plain; charset=utf-8")
         if sid.startswith("new:") or _other(sid)[0]:
             code, msg = other_send(sid, text, pics, req.get("model"), req.get("effort"))
@@ -2398,9 +2433,9 @@ class H(BaseHTTPRequestHandler):
         elif path == "/api/models":  # the /model list of one Claude session, for the model buttons
             from urllib.parse import parse_qs
             sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]
-            if not _SID.match(sid) or not self._can_send():
+            if not (sid == "new:claude" and NEW_ON or _SID.match(sid)) or not self._can_send():
                 return self._send(400, "bad", "text/plain")
-            code, rows = model_rows(sid)
+            code, rows = new_rows() if sid == "new:claude" else model_rows(sid)
             self._send(code, json.dumps(rows or [], ensure_ascii=False), "application/json; charset=utf-8")
         elif path == "/api/chat":  # recent messages of one live session, for the chat view
             from urllib.parse import parse_qs
