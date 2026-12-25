@@ -32,6 +32,12 @@ h1.tabbed > span[data-t] { display:none; }
 #tabs button[aria-pressed="true"] { color:var(--text); background:color-mix(in srgb, var(--text) 8%, transparent); }
 #tabs button i { font-style:normal; font-size:12px; font-weight:700; color:var(--on-accent); background:var(--ask); border-radius:9px; padding:0 6px; margin-left:4px; vertical-align:3px; }
 #tabs button i.done { background:var(--done); }
+/* The name of a tab fills with colour up to its weekly use, so every limit is in sight without changing tabs */
+@property --u { syntax:"<percentage>"; inherits:false; initial-value:0%; }
+#tabs .nm { --u:0%; --rest:60%; } #tabs [aria-pressed="true"] .nm { --rest:70%; }
+#tabs .nm.fill { color:transparent; background:linear-gradient(90deg, color-mix(in srgb, var(--fc) 75%, var(--text)) var(--u), color-mix(in srgb, var(--dim) var(--rest), var(--bg)) var(--u)); -webkit-background-clip:text; background-clip:text; transition:--u .9s cubic-bezier(.2,.8,.2,1); }
+@media (forced-colors:active) { #tabs .nm.fill { color:inherit; background:none; } }
+@media (prefers-reduced-motion:reduce) { #tabs .nm.fill { transition:none; } }
 .counts { display:flex; gap:6px; }
 .pill { font-size:13px; padding:3px 9px; border-radius:999px; background:var(--card); color:var(--sub); }
 .pill b { color:var(--text); }
@@ -1147,12 +1153,17 @@ function ring(pct, size, w, color, pace) {  // pace: where even use would be now
   t.innerHTML = '<svg width="' + size + '" height="' + size + '" data-pct="' + p + '" style="--c:' + color + '" aria-hidden="true">' + c + "/>" + arc + (pace == null ? "" : ln + ln) + "</svg>";
   return t.content.firstChild;
 }
+// How a weekly limit stands: u = % used, end = its reset, gone = time since it began, out = when it runs out at this pace, lvl = SHADE
+function weekOf(o) {
+  const u = used(o), now = Date.now(), end = u !== null && o.resets_at * 1000 > now ? o.resets_at * 1000 : 0;
+  const gone = now - (end - WEEK), out = end && u > 0 && Math.round(u) < 100 && gone > WEEK / 10 ? now + (100 - u) * gone / u : end;
+  return {u, now, end, gone, out, lvl: u >= 80 ? 2 : out < end ? 1 : 0};
+}
 // The card above the sessions: this tab's weekly limit and the machine
 let gaugeOpen = false;
 try { gaugeOpen = localStorage.getItem("ccb-host") === "1"; } catch (e) {}
 function gauge(d, lims) {
-  const o = lims.seven_day, u = used(o), now = Date.now(), end = u !== null && o.resets_at * 1000 > now ? o.resets_at * 1000 : 0, parts = [];
-  const full = u !== null && Math.round(u) >= 100, gone = now - (end - WEEK), out = end && u > 0 && !full && gone > WEEK / 10 ? now + (100 - u) * gone / u : end;
+  const {u, now, end, gone, out, lvl: wl} = weekOf(lims.seven_day), parts = [], full = u !== null && Math.round(u) >= 100;
   if (full) parts.push(el("span", "hot", T.usedUp));
   if (out < end) { const t = new Date(out); parts.push(el("span", "proj", T.runsOut(T.atHour(T.days[t.getDay()], t.getHours())))); }  // sooner than the reset: that matters more than its day
   else if (end) {
@@ -1166,7 +1177,7 @@ function gauge(d, lims) {
   top.append(el("b", u >= 80 ? "hot" : "", pct)); parts.forEach((p, i) => note.append(i ? ", " : "", p));
   if (u === null) note.append(T.week);
   wk.append(top, note); say.push(note.textContent);
-  b.append(ring(u, 42, 6, SHADE[u >= 80 ? 2 : out < end ? 1 : 0], end ? Math.max(0, Math.min(100, gone / WEEK * 100)) : null), wk, minis);
+  b.append(ring(u, 42, 6, SHADE[wl], end ? Math.max(0, Math.min(100, gone / WEEK * 100)) : null), wk, minis);
   const mini = (name, p, lvl) => { const m = el("div"); m.append(ring(p, 24, 4, lvl ? SHADE[lvl] : "var(--mist)"), el("span", lvl === 2 ? "hot" : lvl ? "proj" : "", name)); minis.append(m); say.push(name + " " + p + "%"); };
   if (d.mem) mini(T.mini[0], d.mem.pct, d.mem.pct >= 80 || d.mem.swapPct >= 50 ? 2 : d.mem.pct >= 65 ? 1 : 0);
   if (d.cpu && typeof d.cpu.pct === "number") mini(T.mini[1], d.cpu.pct, d.cpu.pct >= 90 ? 2 : d.cpu.pct >= 70 ? 1 : 0);
@@ -1278,11 +1289,15 @@ function drawBoard(d) {
     const k = b.dataset.tab, mine = S.filter(s => tabOf(s) === k);
     b.hidden = !have.has(k);
     b.setAttribute("aria-pressed", k === boardTab);
-    b.textContent = TAB_NAMES[k];
+    const nm = b.querySelector(".nm") || el("span", "nm", TAB_NAMES[k]), w = weekOf(((k === "claude" ? d.limits : (d.otherLimits || {})[k]) || {}).seven_day);
+    if (nm.parentNode !== b) b.replaceChildren(nm); else b.querySelectorAll("i").forEach(n => n.remove());  // the name stays, so that its fill can move
+    nm.classList.toggle("fill", w.u !== null); nm.style.setProperty("--fc", SHADE[w.lvl]);
+    void nm.offsetWidth; nm.style.setProperty("--u", Math.min(100, w.u || 0) + "%");
+    const say = w.u === null ? "" : T.week + " " + Math.round(w.u) + "%"; b.title = say;
     const na = mine.filter(s => s.cls === "ask").length, nd = mine.filter(s => s.cls === "done").length;
     const badge = k !== boardTab && (na || nd);
     if (badge) { const i = el("i", na ? "" : "done", String(na || nd)); i.setAttribute("aria-hidden", "true"); b.append(i); }  // what needs a look on the other tab
-    if (badge) b.setAttribute("aria-label", TAB_NAMES[k] + ", " + (na ? T.pills[0] : T.pills[1]) + " " + (na || nd)); else b.removeAttribute("aria-label");
+    b.setAttribute("aria-label", [TAB_NAMES[k], badge ? (na ? T.pills[0] : T.pills[1]) + " " + (na || nd) : "", say].filter(Boolean).join(", "));
   });
   const V = S.filter(s => tabOf(s) === boardTab);
   const nc = document.getElementById("newChat");
