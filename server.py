@@ -6,7 +6,7 @@ It merges three data sources.
 2. ~/.cache/cc-board/*.json   : copies of the statusline JSON (context %, cost, plan limits, model, effort)
 3. ~/.claude/projects/*/<id>.jsonl : end of the transcript (summary, last prompt, running tool, last reply)
 """
-import base64, glob, hashlib, hmac, io, json, os, re, secrets, shlex, shutil, subprocess, sys, threading, time, unicodedata, uuid
+import base64, glob, gzip, hashlib, hmac, io, json, os, re, secrets, shlex, shutil, subprocess, sys, threading, time, unicodedata, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import quote, unquote
 
@@ -16,6 +16,7 @@ import codex  # noqa: E402
 import agy  # noqa: E402
 import agyctl  # noqa: E402
 import codexctl  # noqa: E402
+import memory  # noqa: E402
 
 import tokens  # noqa: E402
 TOK = tokens.Tokens(os.path.join(os.path.expanduser("~"), ".cache", "cc-board", "tokens.state"))
@@ -58,6 +59,7 @@ HOME = os.path.expanduser("~")
 SESS_DIR = os.path.join(HOME, ".claude", "sessions")
 SL_DIR = os.path.join(HOME, ".cache", "cc-board")
 PROJ_DIR = os.path.join(HOME, ".claude", "projects")
+MEMORY = memory.Memory(PROJ_DIR, os.path.join(SL_DIR, "memory-trash"))
 os.makedirs(SL_DIR, exist_ok=True)  # create the cache folder on first run
 LANG = "ko" if os.environ.get("CCB_LANG", "en").strip().lower().startswith("ko") else "en"  # default screen language and summary language
 HOST = os.environ.get("CCB_HOST", "127.0.0.1")
@@ -2330,7 +2332,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename", "/api/cancel", "/api/side", "/api/push", "/api/end", "/api/mark", "/api/rest"):
+        if path not in ("/api/send", "/api/upload", "/api/key", "/api/set", "/api/stop", "/api/rename", "/api/cancel", "/api/side", "/api/push", "/api/end", "/api/mark", "/api/rest", "/api/memory"):
             return self._send(404, "not found", "text/plain")
         bad = self._auth(always=True)  # sending can run commands, so it needs the key even where viewing does not
         if bad:
@@ -2406,6 +2408,8 @@ class H(BaseHTTPRequestHandler):
             if path == "/api/rest":
                 code, msg = set_rest(str(req["id"]), req["at"])
                 return self._send(code, msg, "text/plain")
+            if path == "/api/memory":  # deleting needs sending on (CCB_SEND), like everything that changes something on the host
+                return self._send(200, json.dumps(MEMORY.change(req)), "application/json")
             if path == "/api/rename":
                 code, msg = rename(str(req["id"]), str(req["name"]))
                 return self._send(code, msg, "text/plain; charset=utf-8")
@@ -2518,6 +2522,10 @@ class H(BaseHTTPRequestHandler):
             if not _SID.match(sid) or sid not in _live_ids():
                 return self._send(404, "session not found", "text/plain")
             self._send(200, json.dumps({**side_view(sid), "canSend": self._can_send()}, ensure_ascii=False), "application/json; charset=utf-8")
+        elif path == "/api/memory":  # what Claude Code remembers between sessions, with the full texts
+            body = json.dumps({**MEMORY.view(), "canEdit": self._can_send()}, ensure_ascii=False).encode("utf-8")
+            zipped = "gzip" in self.headers.get("Accept-Encoding", "")
+            self._send(200, gzip.compress(body, 5) if zipped else body, "application/json; charset=utf-8", extra=(("Content-Encoding", "gzip"),) if zipped else ())
         elif path == "/api/models":  # the /model list of one Claude session, for the model buttons
             from urllib.parse import parse_qs
             sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]

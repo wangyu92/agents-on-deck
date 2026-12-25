@@ -58,7 +58,7 @@ new_cwd=$(env_get CCB_NEW_CWD "$CCB_HOME")
 export CCB_HOME CCB_HOST CCB_PORT CCB_AUTH CCB_SEND CCB_SUMMARY
 
 # Create the mounted folders first; otherwise Docker creates them owned by root and neither the server nor Claude Code can use them
-mkdir -p "$CCB_HOME/.claude" "$CCB_HOME/.cache/cc-board"
+mkdir -p "$CCB_HOME/.claude/projects" "$CCB_HOME/.cache/cc-board"
 for d in "$CCB_HOME/.config/cc-board" "$CCB_HOME/.config/anthropic"; do
   [ -d "$d" ] || { mkdir -p "$d"; chmod 700 "$d"; }
 done

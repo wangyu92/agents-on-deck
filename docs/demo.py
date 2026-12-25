@@ -115,6 +115,20 @@ def snapshot(lang):
             "tokensToday": [210000, 9800000, 402000000, 2600000]}
 
 
+def _memory(*notes):
+    return {"dirs": [{"id": "demo", "path": "~/projects/shop", "lines": len(notes) + 2, "bytes": 0, "items": [
+        {"f": f + ".md", "name": f, "desc": hook, "type": kind, "at": 1766700000000 - i * 90000000, "text": text, "listed": "- [%s](%s.md) — %s" % (title, f, hook)}
+        for i, (f, kind, title, hook, text) in enumerate(notes)]}], "trash": [], "days": 30, "canEdit": False}
+
+
+MEMORY = {
+    "en": _memory(("test-command", "project", "Running the tests", "make test-fast, the full suite takes 20 minutes", "Use `make test-fast` while working. See [[short-answers]]."),
+                  ("short-answers", "feedback", "Short answers", "result first, details after", "Start with the result.")),
+    "ko": _memory(("test-command", "project", "테스트 실행", "make test-fast, 전체는 20분 걸림", "작업 중에는 `make test-fast`를 씁니다. [[short-answers]] 참고."),
+                  ("short-answers", "feedback", "짧은 답", "결과 먼저, 설명은 뒤에", "결과부터 씁니다.")),
+}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--lang", default="en", choices=["en", "ko"])
@@ -130,6 +144,8 @@ def main():
             path = self.path.split("?", 1)[0]
             if path == "/api/sessions":
                 body, ctype = json.dumps(snapshot(a.lang), ensure_ascii=False).encode(), "application/json"
+            elif path == "/api/memory":
+                body, ctype = json.dumps(MEMORY[a.lang], ensure_ascii=False).encode(), "application/json"
             else:
                 name = "index.html" if path == "/" else path.lstrip("/")
                 f = os.path.join(ROOT, name)

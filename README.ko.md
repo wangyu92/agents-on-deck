@@ -205,6 +205,7 @@ tailscale serve --bg --https=443 http://127.0.0.1:8791
 - 답글: 메시지 화면에서 글을 선택하면 옆에 `인용` 버튼이 나옵니다. 누르면 그 자리에 작은 질문 칸이 열리고, 화살표를 누르면 메시지 칸 위에 한 줄로 붙습니다. 여러 개를 모아 메시지와 함께 한 번에 보냅니다. 줄을 누르면 고치고 ×를 누르면 뺍니다. 클로드 앱이 답글을 보내는 형식과 같습니다. `사이드 채팅에서 질문`을 누르면 인용한 글을 `사이드` 탭으로 가져가 물어봅니다. 키보드에서는 Tab이 네 칸 들여쓰고 Shift+Tab이 내어씁니다.
 - 사진과 파일: `+` 버튼(안드로이드에서는 카메라, 사진, 파일 메뉴가 열림), 붙여넣기, 끌어 놓기로 넣습니다(한 번에 6개까지). 사진은 브라우저가 긴 변 2000픽셀 JPEG로 줄여 올리고, 다른 파일은 50MB까지 그대로 올립니다. 보낸 메시지에서 누르면 다시 볼 수 있고, Claude 앱에서 보낸 파일도 같습니다. 7일 뒤 지웁니다. 메시지에는 파일 경로가 붙고 Claude가 Read 도구로 엽니다.
 - 링크: 메시지 속 주소는 그냥 글자로 적혔거나 코드 안에 있어도 눌립니다. 안드로이드에서는 상태판 위에 뜨는 Chrome 탭으로, iOS 홈 화면 앱에서는 Safari로 엽니다. 다른 페이지에서 뒤로 오거나 화면을 새로 불러와도 열려 있던 대화가 보던 보기, 읽던 위치, 쓰던 글과 함께 다시 나옵니다.
+- Claude 메모리: 설정 버튼 안의 `Claude 메모리`는 Claude Code가 다음 세션을 위해 적어 둔 메모(`~/.claude/projects/*/memory`)를 모든 폴더에서 모아 보여 줍니다. 본문까지 검색하고, 내용과 그 메모를 언급한 곳을 보고, 하나씩 또는 여러 개를 골라 지웁니다. 지우면 새 세션이 시작할 때 읽는 목록 `MEMORY.md`의 줄도 함께 빠집니다. 지운 메모는 상태판 휴지통(`~/.cache/cc-board/memory-trash`)에 30일 동안 남아 되돌릴 수 있습니다. 이미 열려 있는 세션은 읽은 내용을 계속 기억합니다. `CCB_SEND=off`이면 보기만 됩니다.
 
 ## Codex
 
@@ -361,6 +362,7 @@ cd ~/cc-board && git pull && ./start.sh
 1. `~/.claude/sessions/*.json`: 세션 이름, 상태(busy, shell, idle, waiting), 기다리는 이유, 원격 세션 ID. 프로세스가 종료된 세션은 건너뜁니다.
 2. `~/.cache/cc-board/<sessionId>.json`: statusline 훅이 저장한 JSON(context %, 비용, 한도, 모델, effort). 세션에 한동안 활동이 없으면 이 파일이 없을 수 있고, 이때 context %는 transcript로 어림합니다.
 3. `~/.claude/projects/*/<sessionId>.jsonl`: transcript 끝부분(마지막 요청, 현재 도구, 마지막 응답, 권한 모드). 토큰은 `tokens.py`가 읽은 위치부터 이어 읽어 셉니다(`~/.cache/cc-board/tokens.state`).
+   `~/.claude` 가운데 `projects`만 쓰기 가능으로 연결하며, 메모리를 지울 때만 씁니다(`memory.py`). transcript에는 쓰지 않습니다.
 4. `<sessionId>/subagents/`: 실행 중인 서브에이전트와 workflow 에이전트 수. 30분(`CCB_AGENT_STALE_MIN`) 넘게 기록이 없는 에이전트는 뺍니다.
 5. `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`과 `~/.codex/session_index.jsonl`(읽기 전용으로 연결): 최근 `CCB_OLD_HOURS` 안에 기록된 Codex 대화와 그 이름.
 6. `~/.gemini/antigravity-cli/conversations/<id>.db`와 `cache/conversation_metadata.json`(제목). 둘 다 읽기 전용으로 연결합니다.
@@ -372,6 +374,7 @@ cd ~/cc-board && git pull && ./start.sh
 | 파일 | 하는 일 |
 | --- | --- |
 | `server.py` | HTTP 서버, 세션 정보 모으기, 접속 키 |
+| `memory.py` | Claude Code 메모리 목록, 삭제, 되돌리기 |
 | `transcript.py` | transcript 끝부분 읽기 |
 | `codex.py` | Codex 기록 파일 읽기(선택) |
 | `agy.py` | agy 대화 파일 읽기(선택) |

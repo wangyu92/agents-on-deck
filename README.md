@@ -205,6 +205,7 @@ What you can do:
 - Replies: select text in the Messages view and press `Quote` next to it. Write your question in the small box that opens there; the arrow puts it above the message box as one line. Collect several and send them together with your message, in the form the Claude app uses. Tap a line to edit it, × to leave it out. `Ask in side chat` takes the quote to the `Side` tab instead. With a keyboard, Tab indents the text by four spaces and Shift+Tab takes that back.
 - Pictures and files: use the `+` button (on Android it opens a menu: camera, photos, files), paste, or drop them on the chat (up to 6 per message). The browser shrinks pictures to 2000 px JPEG; other files go up unchanged, up to 50 MB each. Tap one in a sent message to look at it again; files sent from the Claude app open the same way. They are deleted after 7 days. The message carries the file paths and Claude opens them with its Read tool.
 - Links: addresses in messages can be tapped, also when written as plain text or inside code. On Android they open in a Chrome tab over the board, in the iOS home screen app in Safari. After Back from another page or a reload, the chat that was open returns with its view, reading position and unsent text.
+- Claude memory: `Claude memory` behind the settings button lists what Claude Code noted down for later sessions (`~/.claude/projects/*/memory`), for all folders. Search the full text, read a note and where it is mentioned, and delete one or several. Deleting also takes the line out of `MEMORY.md`, the list a new session starts from. Deleted notes stay in the board's trash (`~/.cache/cc-board/memory-trash`) for 30 days and can be put back. Sessions already open still know what they read. With `CCB_SEND=off` the notes can only be read.
 
 ## Codex
 
@@ -361,6 +362,7 @@ Uninstall:
 1. `~/.claude/sessions/*.json`: session name, state (busy, shell, idle, waiting), why it is waiting, remote session ID. Dead pids are skipped.
 2. `~/.cache/cc-board/<sessionId>.json`: the statusline JSON saved by the hook (context %, cost, limits, model, effort). It may be missing while a session is quiet; context % is then estimated from the transcript.
 3. `~/.claude/projects/*/<sessionId>.jsonl`: the end of the transcript (last prompt, running tool, last reply, permission mode). `tokens.py` counts tokens incrementally (`~/.cache/cc-board/tokens.state`).
+   Of `~/.claude`, only `projects` is mounted writable, for deleting memories (`memory.py`); transcripts are never written.
 4. `<sessionId>/subagents/`: running subagents and workflow agents. Agents with no activity for 30 minutes (`CCB_AGENT_STALE_MIN`) are not counted.
 5. `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` and `~/.codex/session_index.jsonl` (mounted read-only): Codex threads written to in the last `CCB_OLD_HOURS` and their names.
 6. `~/.gemini/antigravity-cli/conversations/<id>.db` and `cache/conversation_metadata.json` (titles), both mounted read-only.
@@ -372,6 +374,7 @@ Items 1, 3, 5 and 6 are undocumented Claude Code, Codex and agy internals. If on
 | File | Role |
 | --- | --- |
 | `server.py` | HTTP server, session data, access key |
+| `memory.py` | Lists, deletes and restores Claude Code memories |
 | `transcript.py` | Reads the end of each transcript |
 | `codex.py` | Reads Codex rollout files (optional) |
 | `agy.py` | Reads agy conversation files (optional) |

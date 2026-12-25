@@ -46,6 +46,8 @@ services:
       - .:/app:ro
       # Data folders are mounted at the same paths as on the host, so paths inside session files still work.
       - ${CCB_HOME}/.claude:${CCB_HOME}/.claude:ro
+      # Writable only so that memories can be deleted from the board (memory.py); nothing else in here is written
+      - ${CCB_HOME}/.claude/projects:${CCB_HOME}/.claude/projects
       - ${CCB_HOME}/.cache/cc-board:${CCB_HOME}/.cache/cc-board
       - ${CCB_HOME}/.config/cc-board:${CCB_HOME}/.config/cc-board:ro
       - ${CCB_HOME}/.config/anthropic:${CCB_HOME}/.config/anthropic:ro
