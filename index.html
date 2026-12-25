@@ -292,6 +292,29 @@ html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out inf
 }
 @keyframes ccbin { from { opacity:.15; transform:translateY(26px) scale(.965); } }
 @keyframes ccbout { to { opacity:.15; transform:translateY(-14px) scale(.975); } }
+/* Floating menus grow from the button that opened them and shrink back into it; bars above the message box rise in.
+   display is part of the transition, so the way out shows too (browsers without that just drop them, as before) */
+#markBox, #addMenu, #netBad, #keybox { pointer-events:none; } #markBox.on, #addMenu.on, #keybox.on { pointer-events:auto; }
+#markBox, #addMenu { opacity:0; transform:scale(.92); transition:opacity .14s ease, transform .16s ease, display .16s allow-discrete; }
+#markBox { transform-origin:var(--ox, 20px) -6px; } #addMenu { transform-origin:21px calc(100% + 8px); }
+#markBox.on, #addMenu.on { opacity:1; transform:none; transition:opacity .16s ease, transform .3s cubic-bezier(.2,.9,.25,1.12), display 0s allow-discrete; }
+#netBad { opacity:0; transform:translate(-50%, -10px); transition:opacity .2s ease, transform .2s ease, display .2s allow-discrete; }
+#netBad.on { opacity:1; transform:translateX(-50%); transition:opacity .24s ease, transform .34s cubic-bezier(.2,.8,.2,1), display 0s allow-discrete; }
+#keybox { opacity:0; transition:opacity .3s ease, display .3s allow-discrete; } #keybox.on { opacity:1; transition:none; }
+#chatWords.on, #chatCmds.on, #chatShots.on, #chatReps.on, #chatDlg.on, #chatStat.on { transition:opacity .24s ease, transform .32s cubic-bezier(.2,.8,.2,1); }
+@starting-style {
+  #markBox.on, #addMenu.on { opacity:0; transform:scale(.88); }
+  #netBad.on { opacity:0; transform:translate(-50%, -10px); }
+  #chatWords.on, #chatCmds.on, #chatShots.on, #chatReps.on, #chatDlg.on, #chatStat.on { opacity:0; transform:translateY(8px); }
+}
+#chatMsg .okmsg { animation:ccbappear .24s ease; }
+/* The board steps back a little while the chat sheet is up; openChat() sets the origin to the middle of the screen */
+#wrap { transition:transform .3s cubic-bezier(.3,0,.3,1); } #wrap.deep { transform:scale(.965); transition:transform .42s cubic-bezier(.32,.72,0,1); }
+/* The chosen tab's background slides over (slidePill); the row holds it behind the labels */
+#tabs, #chat .chead .seg { position:relative; isolation:isolate; } .pillghost { position:absolute; z-index:-1; pointer-events:none; }
+#chat .chead .seg { background:var(--bg); border-radius:8px; }
+.leaving { pointer-events:none !important; }
+@media (hover:hover) and (pointer:fine) { a.card, a.chip { transition:transform .34s cubic-bezier(.2,.8,.2,1), opacity .2s ease, box-shadow .18s ease; } }
 @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
 .day { text-align:center; font-size:12px; color:var(--dim); margin:14px 0 8px; }
 #chatList > .note { text-align:center; font-size:12px; color:var(--dim); margin:8px 0; overflow-wrap:anywhere; }
@@ -478,7 +501,7 @@ html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out inf
 #foot.bad { color:#fca5a5; }
 /* Server out of reach: a pill at the top, over the board and the chat alike (the footer line is off screen) */
 #netBad { position:fixed; z-index:60; left:50%; top:calc(env(safe-area-inset-top) + 6px); transform:translateX(-50%); display:none; max-width:calc(100% - 28px); padding:6px 14px; border-radius:999px; background:var(--ask); color:var(--on-accent, #fff); font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; box-shadow:0 2px 10px rgba(0,0,0,.2); pointer-events:none; }
-#netBad.on { display:block; animation:ccbappear .2s ease; }
+#netBad.on { display:block; }
 
 /* ===== Design A: departure board (black background, monospace, row based) ===== */
 html[data-theme="a"] { --bg:#000; --card:#000; --card2:#000; --line:#222; --text:#f2c14e; --sub:#b88f35; --dim:#6e5a2c;
@@ -981,6 +1004,47 @@ function anim(n, frames, duration, delay) {
   if (calm.matches || document.hidden || !n.animate) return;
   n.animate(frames, {duration, delay: delay || 0, easing: EASE, fill: "backwards"});
 }
+// The background of the chosen button in a row slides from the old button to the new one
+function slidePill(from, to) {
+  if (!from || !to || from === to || calm.matches || document.hidden || !to.animate || !from.offsetWidth || !to.offsetWidth) return;
+  const row = to.parentNode, g = el("i", "pillghost"), at = b => ({left: b.offsetLeft + "px", width: b.offsetWidth + "px"}), was = row.querySelector(".pillghost");
+  const start = was ? {left: getComputedStyle(was).left, width: getComputedStyle(was).width} : at(from), cs = getComputedStyle(from);
+  if (was) was.remove();
+  g.setAttribute("aria-hidden", "true");
+  Object.assign(g.style, at(to), {top: to.offsetTop + "px", height: to.offsetHeight + "px", background: row.id === "tabs" ? "color-mix(in srgb, var(--text) 8%, transparent)" : "var(--text)", borderRadius: row.id === "tabs" ? cs.borderRadius : "8px"});
+  row.append(g);
+  for (const b of row.querySelectorAll("button")) b.animate([{backgroundColor: "transparent"}, {backgroundColor: "transparent"}], 300);
+  g.animate([start, at(to)], {duration: 300, easing: EASE}).finished.then(() => g.remove(), () => {});
+}
+// Something in the page's flow opens or closes: its height grows or shrinks, so what is below moves with it. gap: the
+// space the row puts beside it. done: what really hides it, after the way out
+function fold(n, open, gap, done) {
+  if (n.folding) { n.folding.cancel(); n.folding = null; n.style.overflow = ""; }
+  if (calm.matches || document.hidden || !n.animate) { if (done) done(); return; }
+  const shut = {height: "0px", marginTop: -gap + "px", opacity: 0}, full = {height: n.offsetHeight + "px", marginTop: "0px", opacity: 1};
+  n.style.overflow = "hidden";
+  const a = n.folding = n.animate(open ? [shut, full] : [full, shut], {duration: open ? 320 : 220, easing: EASE});
+  a.onfinish = () => { n.folding = null; n.style.overflow = ""; if (done) done(); };
+}
+// A ring runs from its last value to the new one, and the big number counts along. ringSeen: value by ring
+const ringSeen = new Map();
+function runRings(box) {
+  box.querySelectorAll("svg").forEach((v, i) => {
+    const pct = +v.dataset.pct, from = ringSeen.has(i) ? ringSeen.get(i) : 0, arc = v.querySelector("circle + circle"); ringSeen.set(i, pct);
+    if (from === pct || calm.matches || document.hidden || !v.animate) return;
+    const ms = Math.abs(pct - from) > 8 ? 900 : 450;
+    if (arc && arc.hasAttribute("stroke-dasharray")) { const w = +arc.getAttribute("stroke-width"), len = 2 * Math.PI * arc.getAttribute("r"), d = p => Math.max(.01, len * p / 100 - w) + "px " + len + "px"; anim(arc, [{strokeDasharray: d(from)}, {strokeDasharray: d(pct)}], ms); }
+    const b = i ? null : box.querySelector(".wk b"), end = b && b.textContent, a = Math.round(from), z = Math.round(pct);
+    if (!b || a === z || !/^\d+%$/.test(end)) return;
+    const t0 = performance.now(), step = t => {
+      const k = Math.min(1, Math.max(0, (t - t0) / ms)); b.textContent = k < 1 ? Math.round(a + (z - a) * (1 - Math.pow(1 - k, 3))) + "%" : end;
+      if (k < 1 && b.isConnected) requestAnimationFrame(step);
+    };
+    b.textContent = a + "%"; requestAnimationFrame(step);
+  });
+}
+let chatOpened = 0;  // when the chat sheet last came up
+let tabDir = 1;  // the side the next tab comes in from
 let boardSeen = null;  // session id -> state class at the last refresh
 let tabSwitch = false, barsShown = false;  // tabSwitch: the next draw is another tab; barsShown: the bars have grown in once
 const barKey = n => (n.firstElementChild ? n.firstElementChild.textContent : "").split(" ")[0];  // "Memory", "5-hour": the same bar on every tab
@@ -988,9 +1052,14 @@ function boardBefore() {
   document.documentElement.style.setProperty("--phase", -(Date.now() % 2000) + "ms");  // keeps the pulse steady across rebuilds
   const pos = new Map();
   if (!chatId) document.querySelectorAll("#wrap [data-card]").forEach(n => pos.set(n.dataset.card, n.getBoundingClientRect()));
+  const heads = new Map(), ctx = new Map(), gone = new Map();
+  if (!chatId) {
+    document.querySelectorAll("#wrap h2").forEach(n => heads.set(n.parentNode.id, n.getBoundingClientRect().top));
+    document.querySelectorAll("#wrap [data-card]").forEach(n => { gone.set(n.dataset.card, n); const i = n.querySelector(".ctx .bar i"); if (i) ctx.set(n.dataset.card, i.style.width); });
+  }
   const bars = new Map();
   document.querySelectorAll("#limits .lim").forEach(n => { const i = n.querySelector(".bar i"); if (i) bars.set(barKey(n), i.style.width); });
-  return {pos, bars, pills: [...document.querySelectorAll("#counts b")].map(b => b.textContent)};
+  return {pos, bars, heads, ctx, gone, pills: [...document.querySelectorAll("#counts b")].map(b => b.textContent)};
 }
 function boardAfter(was) {
   const first = !boardSeen, seen = boardSeen || new Map(), nodes = [...document.querySelectorAll("#wrap [data-card]")];
@@ -1003,14 +1072,30 @@ function boardAfter(was) {
   });
   barsShown = true;
   if (!first) document.querySelectorAll("#counts b").forEach((b, k) => {
-    if (was.pills[k] !== b.textContent) { b.style.display = "inline-block"; anim(b, [{transform: "translateY(-6px)", opacity: 0}, {transform: "none", opacity: 1}], 320); }
+    if (was.pills[k] !== b.textContent) { b.style.display = "inline-block"; anim(b, [{transform: "translateY(" + (+b.textContent > +was.pills[k] ? 8 : -8) + "px)", opacity: 0}, {transform: "none", opacity: 1}], 320); }  // up for more, down for fewer
   });
   if (chatId) return;  // the board is behind the chat
   const now = nodes.map(n => n.getBoundingClientRect());
+  document.querySelectorAll("#wrap h2").forEach(n => {  // headings travel with their cards
+    const y = n.getBoundingClientRect().top, a = was.heads.get(n.parentNode.id);
+    if (y > innerHeight && !(a < innerHeight)) return;
+    if (first || a === undefined) anim(n, [{opacity: 0}, {opacity: 1}], 320);
+    else if (Math.abs(a - y) > 2) anim(n, [{transform: "translateY(" + (a - y) + "px)"}, {transform: "none"}], 420);
+  });
+  if (!first && !calm.matches && !document.hidden) for (const [id, n] of was.gone) {  // a session that ended fades out where it stood
+    const r = was.pos.get(id);
+    if (boardSeen.has(id) || !n.animate || r.bottom < 0 || r.top > innerHeight) continue;
+    n.removeAttribute("data-card"); n.classList.add("leaving"); n.setAttribute("aria-hidden", "true"); n.tabIndex = -1;
+    Object.assign(n.style, {position: "fixed", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px", margin: 0, boxSizing: "border-box"});
+    document.body.append(n);
+    n.animate([{opacity: 1, transform: "none"}, {opacity: 0, transform: "scale(.97)"}], {duration: 150, easing: "ease-out", fill: "forwards"}).finished.then(() => n.remove(), () => n.remove());
+  }
   nodes.forEach((n, i) => {
     const id = n.dataset.card, a = was.pos.get(id), b = now[i];
     if (b.top > innerHeight && (!a || a.top > innerHeight)) return;  // off screen before and after
-    if (first) return tab ? anim(n, [{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}], 240, Math.min(i, 8) * 16)  // another tab: quick, no long cascade
+    const bar = n.querySelector(".ctx .bar i"), w0 = first && !tab ? "0%" : was.ctx.get(id);
+    if (bar && w0 && w0 !== bar.style.width) anim(bar, [{width: w0}, {width: bar.style.width}], 700, first ? Math.min(i, 14) * 22 : 0);
+    if (first) return tab ? anim(n, [{opacity: 0, transform: "translateX(" + tabDir * 18 + "px)"}, {opacity: 1, transform: "none"}], 240, Math.min(i, 8) * 16)  // another tab: quick, no long cascade
       : anim(n, [{opacity: 0, transform: "translateY(10px)"}, {opacity: 1, transform: "none"}], 380, Math.min(i, 14) * 22);
     if (!a) return seen.has(id) ? null : anim(n, [{opacity: 0, transform: "scale(.96)"}, {opacity: 1, transform: "none"}], 320);
     const dx = a.left - b.left, dy = a.top - b.top, changed = seen.get(id) !== boardSeen.get(id);
@@ -1043,7 +1128,7 @@ function ring(pct, size, w, color, pace) {  // pace: where even use would be now
   const arc = p >= 99.5 ? c + "/>" : p > 0 ? c + ' stroke-dasharray="' + Math.max(.01, len * p / 100 - w) + " " + len + '" stroke-dashoffset="' + -w / 2 + '" transform="rotate(-90 ' + size / 2 + " " + size / 2 + ')"/>' : "";
   const h = size / 2, ln = '<line x1="' + h + '" x2="' + h + '" y1="-1" y2="' + (w + 1) + '" transform="rotate(' + pace * 3.6 + " " + h + " " + h + ')"/>';
   const t = document.createElement("template");
-  t.innerHTML = '<svg width="' + size + '" height="' + size + '" style="--c:' + color + '" aria-hidden="true">' + c + "/>" + arc + (pace == null ? "" : ln + ln) + "</svg>";
+  t.innerHTML = '<svg width="' + size + '" height="' + size + '" data-pct="' + p + '" style="--c:' + color + '" aria-hidden="true">' + c + "/>" + arc + (pace == null ? "" : ln + ln) + "</svg>";
   return t.content.firstChild;
 }
 // The card above the sessions: this tab's weekly limit and the machine
@@ -1074,7 +1159,14 @@ function gauge(d, lims) {
   b.title = u === null && boardTab === "claude" ? T.limNone : "";
   b.onclick = () => {
     gaugeOpen = !gaugeOpen; try { localStorage.setItem("ccb-host", gaugeOpen ? "1" : "0"); } catch (e) {}
-    b.setAttribute("aria-expanded", gaugeOpen); document.querySelector("#limits .hw").hidden = !gaugeOpen;
+    b.setAttribute("aria-expanded", gaugeOpen); const hw = document.querySelector("#limits .hw"), wide = innerWidth >= 700;
+    if (gaugeOpen) {
+      hw.hidden = false;
+      if (wide) { if (hw.folding) { hw.folding.cancel(); hw.folding = null; } [...hw.children].forEach((n, i) => anim(n, [{opacity: 0, transform: "translateX(-10px)"}, {opacity: 1, transform: "none"}], 320, i * 30)); }  // beside the card
+      else fold(hw, true, 10);
+      hw.querySelectorAll(".bar i").forEach((n, i) => anim(n, [{width: "0%"}, {width: n.style.width}], 700, 80 + i * 60));
+    } else if (wide) { if (calm.matches || !hw.animate) hw.hidden = true; else { const a = hw.folding = hw.animate([{opacity: 1}, {opacity: 0}], 140); a.onfinish = () => { hw.folding = null; hw.hidden = true; }; } }
+    else fold(hw, false, 10, () => { hw.hidden = true; });
   };
   return b;
 }
@@ -1186,7 +1278,7 @@ async function tickOnce() {
     const lim = el("div", "hw"); lim.hidden = !gaugeOpen;  // the numbers behind the card
     lim.setAttribute("role", "group"); lim.setAttribute("aria-label", T.hostTip);
     const CL = (boardTab === "claude" ? d.limits : (d.otherLimits || {})[boardTab]) || {};  // Codex and agy limits come from their own records
-    const g = gauge(d, CL); top.append(g, lim); if (hadFocus) g.focus({preventScroll: true});
+    const g = gauge(d, CL); top.append(g, lim); runRings(g); if (hadFocus) g.focus({preventScroll: true});
     const w7 = CL.seven_day, r7 = w7 && w7.resets_at * 1000 > Date.now() ? new Date(w7.resets_at * 1000) : null;
     if (r7) lim.append(el("div", "lim o1", T.pace(Math.round(100 - (r7 - Date.now()) / WEEK * 100)) + ", " + T.resetAt((r7.getMonth() + 1) + "/" + r7.getDate() + " " + r7.getHours() + ":" + String(r7.getMinutes()).padStart(2, "0"))));
     if (Array.isArray(d.tokensToday)) lim.append(el("div", "lim o2", T.today + tokText(d.tokensToday)));
@@ -1263,7 +1355,9 @@ try { const t = localStorage.getItem("ccb-tab"); if (TAB_NAMES[t]) boardTab = t;
 document.getElementById("tabs").addEventListener("click", e => {
   const b = e.target.closest("button[data-tab]");
   if (!b || b.dataset.tab === boardTab) return;
-  boardTab = b.dataset.tab;
+  const order = [...b.parentNode.querySelectorAll("button")], wasTab = order.find(x => x.dataset.tab === boardTab);
+  tabDir = order.indexOf(b) < order.indexOf(wasTab) ? -1 : 1;
+  boardTab = b.dataset.tab; order.forEach(x => x.setAttribute("aria-pressed", x === b)); slidePill(wasTab, b);
   try { localStorage.setItem("ccb-tab", boardTab); } catch (e) {}
   boardSeen = null; tabSwitch = true; pressAt = 0; tick();
 });
@@ -1316,6 +1410,9 @@ function openChat(id, back) {
   // a real link, like the button on the card: a link opened by script does not hand over to the app (iOS universal links)
   ob.removeAttribute("href"); ob.removeAttribute("target"); ob.removeAttribute("rel");
   if (s && ln) link(s, ob);
+  const wrap = document.getElementById("wrap");
+  if (!wrap.classList.contains("deep")) wrap.style.transformOrigin = "50% " + (innerHeight / 2 - wrap.getBoundingClientRect().top) + "px";
+  wrap.classList.add("deep"); swapDir = 0; chatOpened = Date.now();
   document.getElementById("chat").classList.add("on");
   document.getElementById("chatBack").classList.add("on");
   chatState(Date.now());
@@ -1552,8 +1649,23 @@ function drawOtherOpts(id) {
 }
 function openOpts(want) {  // drops in when it opens; the poll redraws it every few seconds without moving it
   const was = opts.classList.contains("on");
+  if (was && !want && chatId && !calm.matches && !document.hidden && opts.animate) {  // a copy rolls up, so the messages below are laid out once
+    const g = opts.cloneNode(true); g.classList.remove("on"); g.classList.add("leaving"); g.setAttribute("aria-hidden", "true"); g.inert = true;
+    Object.assign(g.style, {display: "flex", position: "absolute", zIndex: 1, left: 0, right: 0, top: opts.offsetTop + "px"});
+    opts.after(g);
+    g.animate([{clipPath: "inset(0 0 0 0)", opacity: 1}, {clipPath: "inset(0 0 100% 0)", opacity: .4}], {duration: 200, easing: EASE, fill: "forwards"}).finished.then(() => g.remove(), () => g.remove());
+  }
+  const low = nearBottom();
+  if (!want && was) { opts.getAnimations().forEach(x => x.cancel()); opts.removeAttribute("style"); }
   opts.classList.toggle("on", want);
-  if (want && !was) anim(opts, [{opacity: 0, transform: "translateY(-6px)"}, {opacity: 1, transform: "none"}], 200);
+  if (want && !was) {
+    if (low && !calm.matches && !document.hidden && opts.animate) {  // unrolls over the messages, and takes its room only at the end: no blank strip meanwhile
+      Object.assign(opts.style, {top: opts.offsetTop + "px", left: 0, right: 0, zIndex: 1, position: "absolute"});
+      const a = opts.animate([{clipPath: "inset(0 0 100% 0)"}, {clipPath: "inset(0 0 0 0)"}], {duration: 300, easing: EASE});
+      a.onfinish = () => { const low = nearBottom(); opts.removeAttribute("style"); if (low && chatId) toBottom(); };
+    } else anim(opts, [{clipPath: "inset(0 0 100% 0)"}, {clipPath: "inset(0 0 0 0)"}], 300);
+    opts.querySelectorAll(":scope > :not([hidden]) > div").forEach((n, i) => anim(n, [{opacity: 0, transform: "translateY(-8px)"}, {opacity: 1, transform: "none"}], 300, 30 + i * 35));
+  }
 }
 function drawOpts() {
   if (chatId && isOther(chatId)) {
@@ -1625,7 +1737,9 @@ markBtn.onclick = e => {
   const r = markBtn.getBoundingClientRect();
   markBox.classList.add("on"); markBtn.setAttribute("aria-expanded", "true");
   markBox.style.top = (r.bottom + 6) + "px";
-  markBox.style.left = Math.max(8, Math.min(r.left - 8, innerWidth - markBox.offsetWidth - 8)) + "px";
+  const mx = Math.max(8, Math.min(r.left - 8, innerWidth - markBox.offsetWidth - 8));
+  markBox.style.left = mx + "px"; markBox.style.setProperty("--ox", r.left + r.width / 2 - mx + "px");
+  [...markBox.children].forEach((b, i) => anim(b.firstElementChild, [{transform: "scale(.3)", opacity: 0}, {transform: "none", opacity: 1}], 300, 30 + i * 25));
 };
 document.addEventListener("click", e => { if (markBox.classList.contains("on") && !markBox.contains(e.target)) markClose(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && markBox.classList.contains("on")) { e.stopPropagation(); markClose(); markBtn.focus(); } }, true);
@@ -1820,6 +1934,7 @@ function drawShots() {
     if (!s.file) { i.src = s.url; i.alt = ""; }
     x.type = "button"; x.setAttribute("aria-label", T.delPic);
     x.onclick = () => { shots[s.id] = shots[s.id].filter(o => o !== s); if (s.url) URL.revokeObjectURL(s.url); drawShots(); };
+    if (!s.shown) { s.shown = true; anim(d, [{opacity: 0, transform: "scale(.8)"}, {opacity: 1, transform: "none"}], 300); }
     d.append(i, x); if (s.file && s.size) d.append(el("span", "", fileSize(s.size))); shotBar.append(d);
   });
   shotBar.classList.toggle("on", formOn && !!list.length);
@@ -1919,7 +2034,6 @@ async function pickFiles() {
   addMenu.append(b);
 });
 function showAdd(on) {
-  if (on && !addMenu.classList.contains("on")) anim(addMenu, [{opacity: 0, transform: "translateY(8px)"}, {opacity: 1, transform: "none"}], 160);
   addMenu.classList.toggle("on", on); picBtn.setAttribute("aria-expanded", on);
 }
 picBtn.onclick = () => /Android/.test(navigator.userAgent) ? showAdd(!addMenu.classList.contains("on")) : pick("");
@@ -2402,13 +2516,14 @@ function hideChat() { markClose();
   // nothing of this chat may show for a moment when the next one opens
   optsOpen = false; opts.classList.remove("on"); setBtn.setAttribute("aria-expanded", "false"); quoteBtn.classList.remove("on"); chatMsg.textContent = "";
   document.getElementById("chat").classList.remove("on"); document.getElementById("chatBack").classList.remove("on");
+  document.getElementById("wrap").classList.remove("deep");
 }
 function closeChat() { if (history.state && history.state.chat) history.back(); hideChat(); }
 // Pull the header down to close: the sheet follows the finger, and closes when pulled a quarter of the way or flicked
 (() => {
-  const box = document.getElementById("chat"), back = document.getElementById("chatBack"), head = box.querySelector(".chead");
+  const box = document.getElementById("chat"), back = document.getElementById("chatBack"), wrap = document.getElementById("wrap"), head = box.querySelector(".chead");
   let id = null, y0 = 0, x0 = 0, dy = 0, pull = false, trail = [];
-  const free = () => { for (const n of [box, back]) n.style.transform = n.style.transition = n.style.opacity = ""; };
+  const free = () => { for (const n of [box, back, wrap]) n.style.transform = n.style.transition = n.style.opacity = ""; };
   head.addEventListener("pointerdown", e => {
     if (id !== null || !chatId || e.button || e.target.id === "renIn") return;
     id = e.pointerId; y0 = e.clientY; x0 = e.clientX; dy = 0; pull = false; trail = [];
@@ -2421,12 +2536,13 @@ function closeChat() { if (history.state && history.state.chat) history.back(); 
       if (y < Math.abs(e.clientX - x0)) { id = null; return; }  // sideways or up: not a pull
       pull = true; y0 = e.clientY;
       try { head.setPointerCapture(id); } catch (x) {}
-      box.style.transition = back.style.transition = "none";
+      box.style.transition = back.style.transition = wrap.style.transition = "none";
     }
     dy = Math.max(0, e.clientY - y0);
     trail.push([e.timeStamp, dy]); trail = trail.filter(t => e.timeStamp - t[0] < 100);
     box.style.transform = "translateY(" + dy + "px)";
     back.style.opacity = Math.max(0, 1 - dy / box.offsetHeight);
+    if (!calm.matches) wrap.style.transform = "scale(" + (.965 + .035 * Math.min(1, dy / box.offsetHeight)) + ")";  // the board comes forward as the sheet goes
   });
   const end = e => {
     if (e.pointerId !== id) return;
@@ -2459,6 +2575,8 @@ function setChatMode(m, user) {
   if (chatId && (m === "side") !== (chatMode === "side")) {  // the box holds a message or a side question
     saveDraft(); chatText.value = (m === "side" ? sideDrafts : drafts)[chatId] || ""; growText();
   }
+  const MB = {flow: "modeFlow", raw: "modeRaw", side: "modeSide"}, MO = Object.keys(MB), sw = !!chatId && m !== chatMode, mf = document.getElementById(MB[chatMode]);
+  swapDir = sw ? Math.sign(MO.indexOf(m) - MO.indexOf(chatMode)) : 0;
   chatMode = m;
   document.getElementById("chat").classList.toggle("side", m === "side");
   chatText.placeholder = m === "side" ? T.sideAsk : T.sendHint; drawGo();
@@ -2466,11 +2584,12 @@ function setChatMode(m, user) {
   document.getElementById("modeFlow").setAttribute("aria-pressed", m === "flow");
   document.getElementById("modeRaw").setAttribute("aria-pressed", m === "raw");
   document.getElementById("modeSide").setAttribute("aria-pressed", m === "side");
+  if (sw) slidePill(mf, document.getElementById(MB[m]));
   if (chatId) resetChat(true);
 }
 // keep: another view of the same chat. The old rows stay, dimmed, until the new ones are drawn, instead of a blank
 // "Loading" flash on every switch. A new chat clears at once; its "Loading" line shows only if loading is slow
-let resetPending = false;
+let resetPending = false, swapDir = 0;  // swapDir: the side another view of the chat comes in from
 function unstale() { chatList.classList.remove("stale"); if (!resetPending) return false; resetPending = false; chatList.textContent = ""; return true; }
 function resetChat(keep, limit) {
   stopMedia();
@@ -2533,7 +2652,14 @@ function drawRows(rows) {
       const n = [...chatList.children].find(n => n.dataset.k === b.k);
       if (n) { chatList.scrollTop = n.offsetTop - b.y; if (!nearBottom()) chatDown.className = "on"; }
     }
-    if (first) anim(chatList, [{opacity: 0}, {opacity: 1}], 220);
+    if (first && (swapDir || b)) { anim(chatList, [{opacity: 0, transform: "translateX(" + swapDir * 22 + "px)"}, {opacity: 1, transform: "none"}], 280); swapDir = 0; }
+    else if (first) {  // a chat opens: its messages settle one after another, the newest first
+      let i = 0;
+      for (const n of [...chatList.children].reverse()) {
+        if (n.offsetTop + n.offsetHeight < chatList.scrollTop - 60) break;
+        anim(n, [{opacity: 0, transform: "translateY(18px)"}, {opacity: 1, transform: "none"}], 400, Math.min(i++, 8) * 28);
+      }
+    }
     else if (fresh.length) {  // what was on screen glides up, and the new rows fade in below it
       const rise = Math.min(chatList.scrollHeight - height, 160), end = chatList.getBoundingClientRect().bottom;
       for (const n of [...chatList.children].reverse()) {
@@ -2627,6 +2753,21 @@ const vTrack = picView.querySelector(".vtrack"), vPage = picView.querySelector("
 let vItems = [], vAt = 0, vFrom = null;
 for (const [k, t] of [["share", T.vShare], ["save", T.vSave], ["tab", T.vTab], ["close", T.close]]) { vBtn[k].innerHTML = ICO[k]; vBtn[k].title = t; vBtn[k].setAttribute("aria-label", t); }
 const vSay = t => { vFoot.textContent = t || (vItems.length > 1 ? T.vOf(vAt + 1, vItems.length) : ""); };
+// A picture grows out of its thumbnail into the viewer, and goes back into it on the way out. thumbs: picture -> its button
+const thumbs = new WeakMap(), SHEET = "cubic-bezier(.32,.72,0,1)";
+function fitRect(n) {  // where a picture of this shape sits in the viewer
+  const r = vTrack.getBoundingClientRect(), k = Math.min(r.width / n.naturalWidth, r.height / n.naturalHeight), w = n.naturalWidth * k, h = n.naturalHeight * k;
+  return {left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h};
+}
+function thumbOf(f) {  // its picture, when it is on screen
+  const b = f && thumbs.get(f), n = b && b.isConnected && b.querySelector("img"); if (!n || !n.complete || !n.naturalWidth) return null;
+  const r = b.getBoundingClientRect(), l = chatList.getBoundingClientRect(); return r.width && r.top >= l.top - 4 && r.bottom <= l.bottom + 4 ? n : null;
+}
+function flyPic(n, from, to, ms, small, done) {
+  const g = el("img"), px = r => ({left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px"}), rad = getComputedStyle(n.parentNode).borderRadius;
+  g.src = n.currentSrc || n.src; g.alt = ""; g.className = "leaving"; Object.assign(g.style, {position: "fixed", zIndex: 10, objectFit: getComputedStyle(n).objectFit}, px(to)); document.body.append(g);
+  g.animate([{...px(from), borderRadius: small ? "0px" : rad}, {...px(to), borderRadius: small ? rad : "0px"}], {duration: ms, easing: SHEET, fill: "forwards"}).finished.then(() => done(g), () => done(g));
+}
 function openView(items, i) {
   if (!items.length) return;
   dropView(); vItems = items; vAt = Math.max(0, i); vFrom = document.activeElement;
@@ -2634,9 +2775,19 @@ function openView(items, i) {
   picView.classList.add("on");
   if (!(history.state && history.state.view)) history.pushState({...history.state, view: 1}, "");  // Back closes the viewer, then the chat
   vTrack.scrollLeft = vAt * vTrack.clientWidth; vShow();
+  const th = !calm.matches && picView.animate && thumbOf(items[vAt]);
+  if (th) {
+    const s = vTrack.children[vAt]; s.style.visibility = "hidden"; th.style.visibility = "hidden";
+    flyPic(th, th.getBoundingClientRect(), fitRect(th), 340, false, g => {
+      const t0 = Date.now(), end = () => { if (s.isConnected && !s.querySelector("img") && Date.now() - t0 < 1500) return setTimeout(end, 50); s.style.visibility = th.style.visibility = ""; g.remove(); };
+      end();
+    });
+  }
   vBtn.close.focus({preventScroll: true});
 }
 function dropView() {
+  const cur = vTrack.children[vAt], big = chatId && picView.classList.contains("on") && !calm.matches && picView.animate && cur && cur.style.visibility !== "hidden" && cur.querySelector(".vfit img"), th = big && thumbOf(vItems[vAt]);
+  if (th && !vTrack.classList.contains("zoomed")) { th.style.visibility = "hidden"; flyPic(th, fitRect(big), th.getBoundingClientRect(), 280, true, g => { th.style.visibility = ""; g.remove(); }); }
   picView.classList.remove("on"); vTrack.classList.remove("zoomed");
   [...vTrack.children].forEach(s => { if (s.stop) s.stop(); });
   vTrack.replaceChildren(); vItems = []; vPage.textContent = "";
@@ -2766,7 +2917,7 @@ function picButton(list, i) {  // one of the pictures in list
   const f = list[i], b = el("button"), n = el("img");
   b.type = "button"; b.setAttribute("aria-label", f.name || T.openPic); n.alt = f.name || ""; n.loading = "lazy"; n.src = f.url;
   n.onerror = () => { b.textContent = T.picGone; b.disabled = true; };
-  b.onclick = () => openView(list, i);
+  thumbs.set(f, b); b.onclick = () => openView(list, i);
   b.append(n);
   return b;
 }
@@ -2775,7 +2926,7 @@ const asPics = urls => urls.map(url => ({url, name: "", view: "image"}));
 const seenEye = new IntersectionObserver(l => l.forEach(x => { if (x.isIntersecting) { seenEye.unobserve(x.target); x.target.src = x.target.dataset.u; } }), {rootMargin: "300px 60px"});
 function seenRow(m) {
   const d = el("div", "strip seen"), list = asPics(m.imgs); d.setAttribute("role", "group"); d.setAttribute("aria-label", T.seenPics);
-  list.forEach((f, i) => { const b = picButton([{...f, url: ""}], 0), n = b.firstChild; n.removeAttribute("src"); n.loading = "eager"; n.dataset.u = f.url; b.onclick = () => openView(list, i); d.append(b); seenEye.observe(n); });
+  list.forEach((f, i) => { const b = picButton([{...f, url: ""}], 0), n = b.firstChild; n.removeAttribute("src"); n.loading = "eager"; n.dataset.u = f.url; thumbs.set(f, b); b.onclick = () => openView(list, i); d.append(b); seenEye.observe(n); });
   return d;
 }
 function fileCard(f, docs) {
@@ -2944,11 +3095,23 @@ function older() {
   chatOld = true; chatLimit += CHAT_PAGE;
   loadChat();
 }
+// A row above the message box comes, goes or grows: the messages glide by the same amount instead of jumping. Seen
+// after layout and before paint, so there is no frame in the wrong place. A change of the sheet itself (keyboard, unfolding) is left alone
+let midAt = null;
+new ResizeObserver(() => {
+  const c = document.getElementById("chat"), m = document.getElementById("chatMid"), was = midAt; midAt = {h: c.offsetHeight, w: c.offsetWidth, y: m.offsetTop + m.offsetHeight, id: chatId, mode: chatMode};
+  if (!was || !chatId || was.h !== midAt.h || was.w !== midAt.w || was.id !== chatId || was.mode !== chatMode || !nearBottom() || listTouched() || calm.matches || document.hidden || !chatList.animate) return;
+  const d = was.y - midAt.y; if (Math.abs(d) < 3 || Math.abs(d) > 260 || Date.now() - chatOpened < 600) return;
+  for (const n of [...chatList.children].reverse()) {
+    if (n.offsetTop + n.offsetHeight < chatList.scrollTop - Math.abs(d)) break;
+    n.animate([{transform: "translateY(" + d + "px)"}, {transform: "none"}], {duration: 280, easing: EASE, composite: "add"});
+  }
+}).observe(document.getElementById("chatMid"));
 let msgBottom = true;  // the list was at its end when last scrolled: a status line above the box must not hide the last row
 new MutationObserver(() => { if (msgBottom && chatId && !listTouched()) toBottom(); }).observe(chatMsg, {childList: true, characterData: true, subtree: true});
 chatList.addEventListener("scroll", () => { if (!listTouch && Date.now() - listScrollAt < 700) listScrollAt = Date.now(); msgBottom = nearBottom(); if (quoteBtn.classList.contains("on")) placeQuote(); if (nearBottom()) chatDown.className = ""; else if (!chatDown.classList.contains("on")) chatDown.className = "on"; older(); }, {passive: true});
 chatList.addEventListener("click", e => { const b = e.target.closest("pre > .cpy"); if (b) copyBy(b, b.parentNode.querySelector("code").textContent); });  // the button of a code block (mdRender)
-chatList.addEventListener("click", e => { const t = e.target.closest(".msg.tool"); if (t) t.classList.toggle("open"); });
+chatList.addEventListener("click", e => { const t = e.target.closest(".msg.tool"); if (!t) return; const h = t.offsetHeight; t.classList.toggle("open"); if (t.offsetHeight !== h) anim(t, [{height: h + "px"}, {height: t.offsetHeight + "px"}], 240); });
 chatDown.onclick = () => {  // glide down; from far away, jump most of the way first
   if (calm.matches) return toBottom();
   const end = chatList.scrollHeight - chatList.clientHeight, page = chatList.clientHeight;
@@ -3055,9 +3218,10 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").cat
 const bPush = document.getElementById("bPush");
 // Settings button: shows the alert, sound and keep-awake buttons; a dot on it while any of them is on
 const bOpts = document.getElementById("bOpts"), toolsBox = document.getElementById("tools");
-function toolsOpen(on) { toolsBox.classList.toggle("open", on); bOpts.setAttribute("aria-expanded", String(on)); if (on) anim(toolsBox, [{opacity: 0, transform: "translateY(-4px)"}, {opacity: 1, transform: "none"}], 200); }
-bOpts.onclick = () => toolsOpen(!toolsBox.classList.contains("open"));
-document.addEventListener("pointerdown", e => { if (toolsBox.classList.contains("open") && !e.target.closest("#tools, #bOpts")) toolsOpen(false); }, true);
+function toolsOpen(on) { bOpts.setAttribute("aria-expanded", String(on)); if (on) { toolsBox.classList.add("open"); fold(toolsBox, true, 8); } else fold(toolsBox, false, 8, () => toolsBox.classList.remove("open")); }
+const toolsUp = () => bOpts.getAttribute("aria-expanded") === "true";
+bOpts.onclick = () => toolsOpen(!toolsUp());
+document.addEventListener("pointerdown", e => { if (toolsUp() && !e.target.closest("#tools, #bOpts")) toolsOpen(false); }, true);
 const optsLit = () => bOpts.classList.toggle("lit", [...toolsBox.querySelectorAll("button")].some(b => !b.hidden && (b.classList.contains("on") || b.getAttribute("aria-pressed") === "true")));
 new MutationObserver(optsLit).observe(toolsBox, {subtree: true, attributes: true, attributeFilter: ["class", "aria-pressed", "hidden"]});
 let pushKey = null, pushSub = null, pushSeen = false, pushing = false;
