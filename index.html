@@ -1044,6 +1044,18 @@ function runRings(box) {
   });
 }
 let chatOpened = 0;  // when the chat sheet last came up
+// The board of the tab being left slides away to the other side while the next one comes in
+function tabAway() {
+  document.querySelectorAll("#wrap > .leaving").forEach(n => n.remove());
+  if (calm.matches || document.hidden || chatId || !document.body.animate) return;
+  const wrap = document.getElementById("wrap"), secs = [...wrap.children].filter(n => /^sec/.test(n.id) && n.firstChild); if (!secs.length) return;
+  const r = secs[0].getBoundingClientRect(), y0 = secs[0].firstChild.getBoundingClientRect().top, g = el("div", "leaving"); g.setAttribute("aria-hidden", "true"); g.inert = true;
+  Object.assign(g.style, {position: "fixed", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: Math.max(0, innerHeight - r.top) + "px", overflow: "hidden", display: "flow-root"});
+  secs.forEach(x => g.append(...x.childNodes)); g.querySelectorAll("[data-card]").forEach(n => n.removeAttribute("data-card"));
+  wrap.append(g); g.style.top = r.top + y0 - g.firstChild.getBoundingClientRect().top + "px";  // whatever its margins did, the first line stays where it was
+  tabUntil = Date.now() + 560;
+  g.animate([{opacity: 1, transform: "none"}, {opacity: 0, transform: "translateX(" + -tabDir * 32 + "px)"}], {duration: 130, easing: "ease-out", fill: "forwards"}).finished.then(() => g.remove(), () => g.remove());
+}
 let tabDir = 1;  // the side the next tab comes in from
 let boardSeen = null;  // session id -> state class at the last refresh
 let tabSwitch = false, barsShown = false;  // tabSwitch: the next draw is another tab; barsShown: the bars have grown in once
@@ -1054,7 +1066,7 @@ function boardBefore() {
   if (!chatId) document.querySelectorAll("#wrap [data-card]").forEach(n => pos.set(n.dataset.card, n.getBoundingClientRect()));
   const heads = new Map(), ctx = new Map(), gone = new Map();
   if (!chatId) {
-    document.querySelectorAll("#wrap h2").forEach(n => heads.set(n.parentNode.id, n.getBoundingClientRect().top));
+    document.querySelectorAll("#wrap > :not(.leaving) > h2").forEach(n => heads.set(n.parentNode.id, n.getBoundingClientRect().top));
     document.querySelectorAll("#wrap [data-card]").forEach(n => { gone.set(n.dataset.card, n); const i = n.querySelector(".ctx .bar i"); if (i) ctx.set(n.dataset.card, i.style.width); });
   }
   const bars = new Map();
@@ -1076,10 +1088,13 @@ function boardAfter(was) {
   });
   if (chatId) return;  // the board is behind the chat
   const now = nodes.map(n => n.getBoundingClientRect());
-  document.querySelectorAll("#wrap h2").forEach(n => {  // headings travel with their cards
+  const side = [{opacity: 0, transform: "translateX(" + tabDir * 32 + "px)"}, {opacity: 1, transform: "none"}];  // another tab comes in from its side
+  if (tab) document.querySelectorAll("#wrap > :not(.leaving) > .empty, #gauge .wk > div:last-child, #foot").forEach(n => anim(n, n.className ? side : [{opacity: 0}, {opacity: 1}], 300, 90));
+  document.querySelectorAll("#wrap > :not(.leaving) > h2").forEach(n => {  // headings travel with their cards
     const y = n.getBoundingClientRect().top, a = was.heads.get(n.parentNode.id);
     if (y > innerHeight && !(a < innerHeight)) return;
-    if (first || a === undefined) anim(n, [{opacity: 0}, {opacity: 1}], 320);
+    if (tab) anim(n, side, 320, 90);
+    else if (first || a === undefined) anim(n, [{opacity: 0}, {opacity: 1}], 320);
     else if (Math.abs(a - y) > 2) anim(n, [{transform: "translateY(" + (a - y) + "px)"}, {transform: "none"}], 420);
   });
   if (!first && !calm.matches && !document.hidden) for (const [id, n] of was.gone) {  // a session that ended fades out where it stood
@@ -1095,7 +1110,7 @@ function boardAfter(was) {
     if (b.top > innerHeight && (!a || a.top > innerHeight)) return;  // off screen before and after
     const bar = n.querySelector(".ctx .bar i"), w0 = first && !tab ? "0%" : was.ctx.get(id);
     if (bar && w0 && w0 !== bar.style.width) anim(bar, [{width: w0}, {width: bar.style.width}], 700, first ? Math.min(i, 14) * 22 : 0);
-    if (first) return tab ? anim(n, [{opacity: 0, transform: "translateX(" + tabDir * 18 + "px)"}, {opacity: 1, transform: "none"}], 240, Math.min(i, 8) * 16)  // another tab: quick, no long cascade
+    if (first) return tab ? anim(n, side, 320, 90 + Math.min(i, 8) * 14)  // quick, no long cascade
       : anim(n, [{opacity: 0, transform: "translateY(10px)"}, {opacity: 1, transform: "none"}], 380, Math.min(i, 14) * 22);
     if (!a) return seen.has(id) ? null : anim(n, [{opacity: 0, transform: "scale(.96)"}, {opacity: 1, transform: "none"}], 320);
     const dx = a.left - b.left, dy = a.top - b.top, changed = seen.get(id) !== boardSeen.get(id);
@@ -1207,7 +1222,7 @@ async function tickOnce() {
     if (r.status === 401) { askKey(ccbKey ? T.keyBad : ""); foot.textContent = T.keyReq; return; }
     if (r.status === 429) { blockKey(); foot.className = "bad"; foot.textContent = T.blocked; return; }
     if (!r.ok) throw new Error(r.status);  // a proxy error page is not JSON
-    const d = await r.json();
+    const d = await r.json(), wait = tabUntil - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait));  // a tab is sliding in: do not rebuild it halfway
     sendHere = !!CFG.send && r.headers.get("X-CCB-Send") !== "0";  // CCB_SEND=local: not through the proxy
     lastSessions = d.sessions || []; if (d.marks && !markBusy && gen === setGen) marks = d.marks; if (d.rests && !restBusy && gen === setGen) rests = d.rests;
     agentModels = d.agentModels || {}; agyRemote = d.agyRemote || null; codexRemote = !!d.codexRemote; codexHost = d.codexHost || null;
@@ -1223,110 +1238,8 @@ async function tickOnce() {
         location.reload(); return;
       }
     }
-    const now = d.now;
-    const S = d.sessions;
-    let newAsk = false, newDone = false;
-    S.forEach(s => {
-      s.cls = classify(s, now);
-      const before = prevCls[s.id];
-      if (before && before !== s.cls) {
-        if (s.cls === "ask") newAsk = true;
-        else if (before === "busy" && s.cls === "done") newDone = true;
-      }
-      prevCls[s.id] = s.cls;
-    });
-    const anyAsk = S.some(s => s.cls === "ask");
-    if (newAsk || (anyAsk && REMIND_MS > 0 && lastAskChime && Date.now() - lastAskChime > REMIND_MS)) { chime("ask"); lastAskChime = Date.now(); }
-    else if (newDone) chime("done");
-    if (!anyAsk) lastAskChime = 0; else if (!lastAskChime) lastAskChime = Date.now();
-    // Claude and Codex each have a tab; the tab bar shows only while there are Codex threads
-    const tabOf = s => s.agent || "claude", tabs = document.getElementById("tabs"), have = new Set(S.map(tabOf));
-    have.add("claude");
-    if (sendHere) (d.newChat || []).forEach(a => have.add(a));  // an agent that can start chats gets its tab even with none yet
-    if (!have.has(boardTab)) boardTab = "claude";
-    tabs.hidden = have.size < 2; tabs.parentNode.classList.toggle("tabbed", have.size > 1);
-    tabs.querySelectorAll("button").forEach(b => {
-      const k = b.dataset.tab, mine = S.filter(s => tabOf(s) === k);
-      b.hidden = !have.has(k);
-      b.setAttribute("aria-pressed", k === boardTab);
-      b.textContent = TAB_NAMES[k];
-      const na = mine.filter(s => s.cls === "ask").length, nd = mine.filter(s => s.cls === "done").length;
-      const badge = k !== boardTab && (na || nd);
-      if (badge) { const i = el("i", na ? "" : "done", String(na || nd)); i.setAttribute("aria-hidden", "true"); b.append(i); }  // what needs a look on the other tab
-      if (badge) b.setAttribute("aria-label", TAB_NAMES[k] + ", " + (na ? T.pills[0] : T.pills[1]) + " " + (na || nd)); else b.removeAttribute("aria-label");
-    });
-    const V = S.filter(s => tabOf(s) === boardTab);
-    const nc = document.getElementById("newChat");
-    const canNew = (d.newChat || []).includes(boardTab), noRunner = boardTab !== "codex" && (d.diag || {}).tmux === false;
-    nc.hidden = !(sendHere && (canNew || noRunner));
-    nc.firstElementChild.hidden = !canNew; nc.firstElementChild.textContent = "+ " + T.newChat;
-    document.getElementById("newNote").textContent = canNew ? "" : T.newNote;  // Claude and agy chats start through a Claude session in tmux
-    const by = c => V.filter(s => s.cls === c);
-    const recent = (a, b) => (ts(b.since) || 0) - (ts(a.since) || 0);
-    const quiet = (a, b) => (idleAt(b) || 0) - (idleAt(a) || 0);
-    const ask = by("ask").sort(recent), done = by("done").sort(quiet);
-    const busy = by("busy").sort((a, b) => (ts(a.turnStartedAt) || 0) - (ts(b.turnStartedAt) || 0));
-    const rest = by("rest").sort(quiet);
-
-    netBad.classList.remove("on");
-    if (Date.now() - pressAt < 2000) { lastOk = Date.now(); return; }
-    const was = boardBefore();
-    const counts = document.getElementById("counts"); counts.textContent = "";
-    [["ask", T.pills[0], ask.length], ["done", T.pills[1], done.length], ["busy", T.pills[2], busy.length], ["busy", T.pills[3], V.reduce((n, s) => n + agentsOf(s), 0)], ["", T.pills[4], V.length]]
-      .forEach(([c, l, n]) => { const p = el("span", "pill " + (n ? c : "zero")); p.append(l + " "); p.append(el("b", "", String(n))); if (l === T.pills[3]) p.title = T.agentsTip; counts.append(p); });
-    const top = document.getElementById("limits"), hadFocus = document.activeElement && document.activeElement.id === "gauge"; top.textContent = "";
-    const lim = el("div", "hw"); lim.hidden = !gaugeOpen;  // the numbers behind the card
-    lim.setAttribute("role", "group"); lim.setAttribute("aria-label", T.hostTip);
-    const CL = (boardTab === "claude" ? d.limits : (d.otherLimits || {})[boardTab]) || {};  // Codex and agy limits come from their own records
-    const g = gauge(d, CL); top.append(g, lim); runRings(g); if (hadFocus) g.focus({preventScroll: true});
-    const w7 = CL.seven_day, r7 = w7 && w7.resets_at * 1000 > Date.now() ? new Date(w7.resets_at * 1000) : null;
-    if (r7) lim.append(el("div", "lim o1", T.pace(Math.round(100 - (r7 - Date.now()) / WEEK * 100)) + ", " + T.resetAt((r7.getMonth() + 1) + "/" + r7.getDate() + " " + r7.getHours() + ":" + String(r7.getMinutes()).padStart(2, "0"))));
-    if (Array.isArray(d.tokensToday)) lim.append(el("div", "lim o2", T.today + tokText(d.tokensToday)));
-    if (d.mem) {  // host memory: sessions slow down or die when it fills up
-      const m = el("div", "lim");
-      m.append(el("div", "", T.mem(d.mem.pct, d.mem.swapPct)));
-      const bar = el("div", "bar"), i = el("i"); i.style.width = Math.min(100, d.mem.pct) + "%";
-      if (d.mem.pct >= 80 || d.mem.swapPct >= 50) i.style.background = "var(--ask)"; else if (d.mem.pct >= 65) i.style.background = "var(--done)";
-      bar.append(i); m.append(bar); lim.append(m);
-    }
-    if (d.cpu && typeof d.cpu.pct === "number") {  // host CPU: a busy NAS makes sessions and this board slow
-      const m = el("div", "lim");
-      m.append(el("div", "", T.cpu(d.cpu.pct, d.cpu.load, d.cpu.cores)));
-      const bar = el("div", "bar"), i = el("i"); i.style.width = Math.min(100, d.cpu.pct) + "%";
-      if (d.cpu.pct >= 90) i.style.background = "var(--ask)"; else if (d.cpu.pct >= 70) i.style.background = "var(--done)";
-      bar.append(i); m.append(bar); lim.append(m);
-    }
-    if (d.disk) {  // the disk that holds the session logs
-      const m = el("div", "lim");
-      m.append(el("div", "", T.disk(d.disk.pct, diskFree(d.disk))));
-      const bar = el("div", "bar"), i = el("i"); i.style.width = Math.min(100, d.disk.pct) + "%";
-      if (d.disk.pct >= 90) i.style.background = "var(--ask)"; else if (d.disk.pct >= 80) i.style.background = "var(--done)";
-      bar.append(i); m.append(bar); lim.append(m);
-    }
-    if (d.api && typeof d.api.balance === "number") {  // estimated balance of the API key used for summaries (the board's, on every tab)
-      const a = el("div", "lim o3", T.api(d.api.balance.toFixed(2), d.api.today.toFixed(2))); a.title = T.apiTip; lim.append(a);
-    }
-
-    section("secAsk", T.secAsk, ask, s => card(s, now), "grid");
-    section("secDone", T.secDone, done, s => card(s, now), "grid");
-    section("secBusy", T.secBusy, busy, s => card(s, now), "grid");
-    const OLD = CFG.oldHours * 3600 * 1000, fresh = s => now - (idleAt(s) || now) < OLD;
-    section("secRest", T.secRest.replace("{h}", CFG.oldHours), rest.filter(fresh), s => chip(s, now), "rest");
-    section("secOld", T.secOld.replace("{h}", CFG.oldHours), rest.filter(s => !fresh(s)), s => chip(s, now), "rest");
-    if (!V.length && boardTab !== "claude") document.getElementById("secAsk").append(el("div", "empty", T.tabEmpty(TAB_NAMES[boardTab], CFG.oldHours)));  // an empty Codex or agy tab says so; their threads are listed for oldHours (section() clears secAsk each time)
-    else if (!V.length) {  // no Claude sessions: how to get one, and why all may look stopped (no host /proc in Docker Desktop or macOS)
-      const g = d.diag || {}, e = el("div", "empty", T.emptyClaude);
-      if (g.sessFiles > 0 && g.alive === 0) e.append(el("div", "", T.emptyDead));
-      document.getElementById("secAsk").append(e);
-    }
-    boardAfter(was);
-    const t = new Date();
-    foot.className = "";
-    const sec = d.sec || {};
-    const warn = (sec.badKey || sec.blocked) ? T.warn(sec.badKey || 0, sec.blocked || 0) : "";
-    if (warn) foot.className = "bad";
-    foot.textContent = warn + T.updated + t.getHours() + ":" + String(t.getMinutes()).padStart(2, "0") + ":" + String(t.getSeconds()).padStart(2, "0");
-    document.title = (ask.length + done.length ? "(" + (ask.length + done.length) + ") " : "") + T.tabTitle;
+    netBad.classList.remove("on"); lastData = d;
+    drawBoard(d);
     lastOk = Date.now();
   } catch (e) {
     if (Date.now() - lastOk < 15000) return;  // one slow or dropped poll is not worth a warning
@@ -1334,6 +1247,113 @@ async function tickOnce() {
     foot.textContent = T.lost;
     netBad.textContent = T.lost; netBad.classList.add("on");
   }
+}
+// Draw one answer of the server. A tap on a tab draws the last one again at once, without waiting for the next
+let lastData = null, tabUntil = 0;
+function drawBoard(d) {
+  const foot = document.getElementById("foot"), now = d.now;
+  const S = d.sessions;
+  let newAsk = false, newDone = false;
+  S.forEach(s => {
+    s.cls = classify(s, now);
+    const before = prevCls[s.id];
+    if (before && before !== s.cls) {
+      if (s.cls === "ask") newAsk = true;
+      else if (before === "busy" && s.cls === "done") newDone = true;
+    }
+    prevCls[s.id] = s.cls;
+  });
+  const anyAsk = S.some(s => s.cls === "ask");
+  if (newAsk || (anyAsk && REMIND_MS > 0 && lastAskChime && Date.now() - lastAskChime > REMIND_MS)) { chime("ask"); lastAskChime = Date.now(); }
+  else if (newDone) chime("done");
+  if (!anyAsk) lastAskChime = 0; else if (!lastAskChime) lastAskChime = Date.now();
+  // Claude and Codex each have a tab; the tab bar shows only while there are Codex threads
+  const tabOf = s => s.agent || "claude", tabs = document.getElementById("tabs"), have = new Set(S.map(tabOf));
+  have.add("claude");
+  if (sendHere) (d.newChat || []).forEach(a => have.add(a));  // an agent that can start chats gets its tab even with none yet
+  if (!have.has(boardTab)) boardTab = "claude";
+  tabs.hidden = have.size < 2; tabs.parentNode.classList.toggle("tabbed", have.size > 1);
+  tabs.querySelectorAll("button").forEach(b => {
+    const k = b.dataset.tab, mine = S.filter(s => tabOf(s) === k);
+    b.hidden = !have.has(k);
+    b.setAttribute("aria-pressed", k === boardTab);
+    b.textContent = TAB_NAMES[k];
+    const na = mine.filter(s => s.cls === "ask").length, nd = mine.filter(s => s.cls === "done").length;
+    const badge = k !== boardTab && (na || nd);
+    if (badge) { const i = el("i", na ? "" : "done", String(na || nd)); i.setAttribute("aria-hidden", "true"); b.append(i); }  // what needs a look on the other tab
+    if (badge) b.setAttribute("aria-label", TAB_NAMES[k] + ", " + (na ? T.pills[0] : T.pills[1]) + " " + (na || nd)); else b.removeAttribute("aria-label");
+  });
+  const V = S.filter(s => tabOf(s) === boardTab);
+  const nc = document.getElementById("newChat");
+  const canNew = (d.newChat || []).includes(boardTab), noRunner = boardTab !== "codex" && (d.diag || {}).tmux === false;
+  nc.hidden = !(sendHere && (canNew || noRunner));
+  nc.firstElementChild.hidden = !canNew; nc.firstElementChild.textContent = "+ " + T.newChat;
+  document.getElementById("newNote").textContent = canNew ? "" : T.newNote;  // Claude and agy chats start through a Claude session in tmux
+  const by = c => V.filter(s => s.cls === c);
+  const recent = (a, b) => (ts(b.since) || 0) - (ts(a.since) || 0);
+  const quiet = (a, b) => (idleAt(b) || 0) - (idleAt(a) || 0);
+  const ask = by("ask").sort(recent), done = by("done").sort(quiet);
+  const busy = by("busy").sort((a, b) => (ts(a.turnStartedAt) || 0) - (ts(b.turnStartedAt) || 0));
+  const rest = by("rest").sort(quiet);
+
+  if (Date.now() - pressAt < 2000) return;
+  const was = boardBefore();
+  const counts = document.getElementById("counts"); counts.textContent = "";
+  [["ask", T.pills[0], ask.length], ["done", T.pills[1], done.length], ["busy", T.pills[2], busy.length], ["busy", T.pills[3], V.reduce((n, s) => n + agentsOf(s), 0)], ["", T.pills[4], V.length]]
+    .forEach(([c, l, n]) => { const p = el("span", "pill " + (n ? c : "zero")); p.append(l + " "); p.append(el("b", "", String(n))); if (l === T.pills[3]) p.title = T.agentsTip; counts.append(p); });
+  const top = document.getElementById("limits"), hadFocus = document.activeElement && document.activeElement.id === "gauge"; top.textContent = "";
+  const lim = el("div", "hw"); lim.hidden = !gaugeOpen;  // the numbers behind the card
+  lim.setAttribute("role", "group"); lim.setAttribute("aria-label", T.hostTip);
+  const CL = (boardTab === "claude" ? d.limits : (d.otherLimits || {})[boardTab]) || {};  // Codex and agy limits come from their own records
+  const g = gauge(d, CL); top.append(g, lim); runRings(g); if (hadFocus) g.focus({preventScroll: true});
+  const w7 = CL.seven_day, r7 = w7 && w7.resets_at * 1000 > Date.now() ? new Date(w7.resets_at * 1000) : null;
+  if (r7) lim.append(el("div", "lim o1", T.pace(Math.round(100 - (r7 - Date.now()) / WEEK * 100)) + ", " + T.resetAt((r7.getMonth() + 1) + "/" + r7.getDate() + " " + r7.getHours() + ":" + String(r7.getMinutes()).padStart(2, "0"))));
+  if (Array.isArray(d.tokensToday)) lim.append(el("div", "lim o2", T.today + tokText(d.tokensToday)));
+  if (d.mem) {  // host memory: sessions slow down or die when it fills up
+    const m = el("div", "lim");
+    m.append(el("div", "", T.mem(d.mem.pct, d.mem.swapPct)));
+    const bar = el("div", "bar"), i = el("i"); i.style.width = Math.min(100, d.mem.pct) + "%";
+    if (d.mem.pct >= 80 || d.mem.swapPct >= 50) i.style.background = "var(--ask)"; else if (d.mem.pct >= 65) i.style.background = "var(--done)";
+    bar.append(i); m.append(bar); lim.append(m);
+  }
+  if (d.cpu && typeof d.cpu.pct === "number") {  // host CPU: a busy NAS makes sessions and this board slow
+    const m = el("div", "lim");
+    m.append(el("div", "", T.cpu(d.cpu.pct, d.cpu.load, d.cpu.cores)));
+    const bar = el("div", "bar"), i = el("i"); i.style.width = Math.min(100, d.cpu.pct) + "%";
+    if (d.cpu.pct >= 90) i.style.background = "var(--ask)"; else if (d.cpu.pct >= 70) i.style.background = "var(--done)";
+    bar.append(i); m.append(bar); lim.append(m);
+  }
+  if (d.disk) {  // the disk that holds the session logs
+    const m = el("div", "lim");
+    m.append(el("div", "", T.disk(d.disk.pct, diskFree(d.disk))));
+    const bar = el("div", "bar"), i = el("i"); i.style.width = Math.min(100, d.disk.pct) + "%";
+    if (d.disk.pct >= 90) i.style.background = "var(--ask)"; else if (d.disk.pct >= 80) i.style.background = "var(--done)";
+    bar.append(i); m.append(bar); lim.append(m);
+  }
+  if (d.api && typeof d.api.balance === "number") {  // estimated balance of the API key used for summaries (the board's, on every tab)
+    const a = el("div", "lim o3", T.api(d.api.balance.toFixed(2), d.api.today.toFixed(2))); a.title = T.apiTip; lim.append(a);
+  }
+
+  section("secAsk", T.secAsk, ask, s => card(s, now), "grid");
+  section("secDone", T.secDone, done, s => card(s, now), "grid");
+  section("secBusy", T.secBusy, busy, s => card(s, now), "grid");
+  const OLD = CFG.oldHours * 3600 * 1000, fresh = s => now - (idleAt(s) || now) < OLD;
+  section("secRest", T.secRest.replace("{h}", CFG.oldHours), rest.filter(fresh), s => chip(s, now), "rest");
+  section("secOld", T.secOld.replace("{h}", CFG.oldHours), rest.filter(s => !fresh(s)), s => chip(s, now), "rest");
+  if (!V.length && boardTab !== "claude") document.getElementById("secAsk").append(el("div", "empty", T.tabEmpty(TAB_NAMES[boardTab], CFG.oldHours)));  // an empty Codex or agy tab says so; their threads are listed for oldHours (section() clears secAsk each time)
+  else if (!V.length) {  // no Claude sessions: how to get one, and why all may look stopped (no host /proc in Docker Desktop or macOS)
+    const g = d.diag || {}, e = el("div", "empty", T.emptyClaude);
+    if (g.sessFiles > 0 && g.alive === 0) e.append(el("div", "", T.emptyDead));
+    document.getElementById("secAsk").append(e);
+  }
+  boardAfter(was);
+  const t = new Date();
+  foot.className = "";
+  const sec = d.sec || {};
+  const warn = (sec.badKey || sec.blocked) ? T.warn(sec.badKey || 0, sec.blocked || 0) : "";
+  if (warn) foot.className = "bad";
+  foot.textContent = warn + T.updated + t.getHours() + ":" + String(t.getMinutes()).padStart(2, "0") + ":" + String(t.getSeconds()).padStart(2, "0");
+  document.title = (ask.length + done.length ? "(" + (ask.length + done.length) + ") " : "") + T.tabTitle;
 }
 
 // Block zooming: Safari pinch gestures, two-finger moves, and double taps
@@ -1359,7 +1379,9 @@ document.getElementById("tabs").addEventListener("click", e => {
   tabDir = order.indexOf(b) < order.indexOf(wasTab) ? -1 : 1;
   boardTab = b.dataset.tab; order.forEach(x => x.setAttribute("aria-pressed", x === b)); slidePill(wasTab, b);
   try { localStorage.setItem("ccb-tab", boardTab); } catch (e) {}
-  boardSeen = null; tabSwitch = true; pressAt = 0; tick();
+  tabAway(); boardSeen = null; tabSwitch = true; pressAt = 0;
+  if (lastData) drawBoard(lastData);
+  tick();
 });
 let chatId = null, chatPid = null, lastSessions = [], tapMoved = false, tapY = 0, tapX = 0;
 document.addEventListener("touchstart", e => { tapMoved = e.touches.length > 1; tapX = e.touches[0].clientX; tapY = e.touches[0].clientY; }, {passive: true, capture: true});
