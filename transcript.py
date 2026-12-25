@@ -51,6 +51,9 @@ PIC_LINE = "Attached image: "
 FILE_LINE = "Attached file: "
 PIC_NAME = r"\d{8}-\d{6}-[0-9a-f]{16}(?:\.(?:jpg|png)|-[^\s/]+)"
 _PIC = re.compile(r"^Attached (?:image|file): /[^\n]*/cc-board/uploads/(" + PIC_NAME + r")[ \t]*$\n?", re.M)
+# Files sent from the Claude app or claude.ai arrive as @"path" in the text
+APP_NAME = r"[0-9a-f-]{36}/[0-9a-f]{8}-[^\"/\n]+"
+_APP = re.compile(r'@"/[^"\n]*/\.claude/uploads/(' + APP_NAME + r')"[ \t]*\n?')
 _PIC_LOOSE = re.compile(r"Attached (image|file): /\S*")  # also matches a path that was cut short
 _PIC_WORD = {"image": "(사진)", "file": "(파일)"} if os.environ.get("CCB_LANG", "").strip().lower().startswith("ko") else {"image": "(picture)", "file": "(file)"}
 
@@ -247,9 +250,9 @@ def _chat_items(raw, off):
         elif text.startswith("[Request interrupted"):
             add("note", "", kind="stop")
         elif text or imgs:
-            pics = _PIC.findall(text)
+            pics = _PIC.findall(text) + ["app/" + x for x in _APP.findall(text)]
             if pics:
-                text = _PIC.sub("", text).strip()
+                text = _APP.sub("", _PIC.sub("", text)).strip()
             add("user", text[:20000], **({"imgs": imgs} if imgs else {}), **({"pics": pics} if pics else {}))
     elif t == "assistant":
         for i, b in enumerate(c if isinstance(c, list) else []):

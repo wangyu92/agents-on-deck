@@ -430,12 +430,13 @@ html[data-theme="b"] .busy .name::before { animation:ccbpulse 2s ease-in-out inf
 #chat #chatDlg button:last-child { margin-left:auto; }
 .shot.doc { display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box; width:150px; height:72px; padding:8px 14px 8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card2); font-size:13px; line-height:1.3; }
 .shot.doc b { font-weight:500; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; } .shot.doc span { font-size:12px; color:var(--sub); }
-.sentfile { flex-basis:100%; box-sizing:border-box; padding:8px 12px; border-radius:8px; background:rgba(255,255,255,.16); font-size:14px; overflow-wrap:anywhere; }
 #chatShots.busy, #chat.busy :is(.rep, #chatWords) { opacity:.55; pointer-events:none; }
 .pics { display:flex; flex-wrap:wrap; gap:6px; margin:2px 0; }
 /* fixed size, so a picture that arrives late does not move the text */
 #chat .pics button { display:flex; align-items:center; justify-content:center; width:132px; height:132px; padding:0; overflow:hidden; border:0; border-radius:8px; background:rgba(255,255,255,.16); color:inherit; font-size:12px; }
 .pics img { width:100%; height:100%; object-fit:cover; }
+#chat .pics button.sentfile { flex-basis:100%; width:auto; height:auto; min-height:44px; box-sizing:border-box; justify-content:flex-start; gap:8px; padding:8px 12px; font-size:14px; line-height:1.4; text-align:left; }
+.sentfile span { min-width:0; overflow-wrap:anywhere; } .sentfile small { display:block; font-size:12px; opacity:.75; } #chat .sentfile:disabled { opacity:.6; cursor:default; }
 .msg.files { white-space:normal; } .files .cap { white-space:pre-wrap; margin-bottom:6px; }
 #chat .pics.big button { width:156px; height:130px; max-width:100%; background:var(--card2); border:1px solid var(--line); } .pics.big img { object-fit:contain; }
 .media { margin:6px 0; } .media audio { display:block; width:100%; max-width:420px; height:54px; }
@@ -1559,9 +1560,10 @@ async function takeBack(id, back, sent) {
   const whole = splitReplies(m ? m.text : back), text = whole.text;
   if (whole.list.length && !(reps[id] || []).length) reps[id] = whole.list;
   if (mine && m === mine) pending[id].pop();
-  if (m && m.pics && m.pics.length && !(shots[id] || []).length) {
-    const urls = await Promise.all(m.pics.map(n => isFile(n) ? null : picUrl(n)));
-    shots[id] = m.pics.map((name, i) => isFile(name) ? {id, name, file: true, label: fileLabel(name)} : {id, name, url: urls[i]}).filter(x => x.file || x.url);
+  const pics = (m && m.pics || []).filter(n => !isApp(n));
+  if (pics.length && !(shots[id] || []).length) {
+    const urls = await Promise.all(pics.map(n => isFile(n) ? null : picUrl(n)));
+    shots[id] = pics.map((name, i) => isFile(name) ? {id, name, file: true, label: fileLabel(name)} : {id, name, url: urls[i]}).filter(x => x.file || x.url);
   }
   if (id !== chatId) { drafts[id] = drafts[id] || text; return; }
   if (!chatText.value) chatText.value = text;
@@ -1944,7 +1946,9 @@ function showForm(on, why) {
 // Pictures: shrunk here (this also turns HEIC into JPEG), uploaded when the message is sent
 // Other files go up as they are: {file: true, label, size} instead of url
 const shots = {}, PIC_MAX = 6, PIC_SIDE = 2000, FILE_MAX = 5e7;  // per session: [{blob, url, name once uploaded}]
-const isFile = name => name[32] === "-", fileLabel = name => name.slice(33);  // an uploaded file keeps its name after the stamp
+// An uploaded file keeps its name after the stamp. "app/<session>/<8 hex>-name" was sent from the Claude app
+const isApp = name => name.startsWith("app/"), fileLabel = name => name.slice(isApp(name) ? 50 : 33);
+const isFile = name => isApp(name) ? !/\.(png|jpe?g|gif|webp)$/i.test(name) : name[32] === "-";
 const picUrls = {};  // file name -> promise of a local URL, since <img> cannot send the access key
 let formOn = false;
 const shotBar = document.getElementById("chatShots"), chatFile = document.getElementById("chatFile"), picView = document.getElementById("picView");
@@ -1998,6 +2002,7 @@ async function addPics(files) {
 }
 function picUrl(name) {
   if (picUrls[name]) return picUrls[name];
+  if (isApp(name)) return sentInfo(name).then(f => f && f.url, () => null);
   setTimeout(trimPics, 0);
   return picUrls[name] = fetch("/api/pic/" + name, {headers: {"X-CCB-Key": ccbKey}}).then(async r => {
     if (r.status === 404) return null;
@@ -2014,10 +2019,34 @@ async function trimPics() {
   Object.values(shots).forEach(l => l.forEach(x => x.url && used.add(x.url)));
   names.forEach((n, k) => { const u = got[k]; if (u && !used.has(u) && picUrls[n]) { delete picUrls[n]; URL.revokeObjectURL(u); } });
 }
+// Kind, size and address of a file the user sent, or null when it is gone. The address runs out after a day, so it is asked for again
+const sentGot = {};
+function sentInfo(name) {
+  const c = sentGot[name];
+  if (c && Date.now() - c.at < 6 * 3600e3) return c.p;
+  const p = fetch("/api/sent/" + encodeURIComponent(name), {headers: {"X-CCB-Key": ccbKey}}).then(r => { if (r.status === 404) return null; if (!r.ok) throw new Error(r.status); return r.json(); });
+  sentGot[name] = {at: Date.now(), p};
+  p.catch(() => { delete sentGot[name]; });
+  return p;
+}
+function sentFile(n, names) {
+  const b = el("button", "sentfile"), name = fileLabel(n), tx = el("span"), info = el("small", "", extOf(name).toUpperCase() || T.fKind.file);
+  const gone = () => { info.textContent = T.fileGone; b.disabled = true; };
+  b.type = "button"; tx.append(name, info); b.append("📎", tx);
+  sentInfo(n).then(f => { if (f) info.textContent = [extOf(name).toUpperCase(), fileSize(f.size)].filter(Boolean).join(" · "); else gone(); }, () => {});
+  b.onclick = async () => {
+    try {
+      const all = await Promise.all(names.filter(isFile).map(x => x === n ? sentInfo(x) : sentInfo(x).catch(() => null))), f = all[names.filter(isFile).indexOf(n)];
+      if (!f) return gone();
+      if (b.isConnected) { const l = all.filter(Boolean); openView(l, l.indexOf(f)); }
+    } catch (e) { info.textContent = T.vFail; }
+  };
+  return b;
+}
 function picRow(names) {
   const d = el("div", "pics");
   names.forEach(n => {
-    if (isFile(n)) return d.append(el("div", "sentfile", "📎 " + fileLabel(n)));
+    if (isFile(n)) return d.append(sentFile(n, names));
     const b = el("button"), i = el("img");
     b.type = "button"; b.setAttribute("aria-label", T.openPic); i.alt = "";
     picUrl(n).then(u => {
@@ -2824,6 +2853,7 @@ function vShow() {
   picView.querySelector(".vtop b").textContent = f.name;
   const as = shareAs(f); vBtn.share.hidden = !as; vBtn.share.title = as === "pdf" ? T.vSharePdf : T.vShare; vBtn.share.setAttribute("aria-label", vBtn.share.title); vBtn.tab.hidden = f.url.startsWith("blob:") || !["image", "pdf", "html", "text", "md"].includes(f.view);
   const n = vTrack.children[vAt]; vPage.textContent = n.page || "";
+  vTrack.querySelectorAll("video, audio").forEach(x => { if (!n.contains(x)) x.pause(); });
   vBtn.save.disabled = false; vSay("");
   picView.querySelector(".vside.p").hidden = !vAt; picView.querySelector(".vside.n").hidden = vAt >= vItems.length - 1;
   [vAt, vAt + 1, vAt - 1].forEach(i => { const g = vItems[i], s = vTrack.children[i]; if (g && s && !s.made && (i === vAt || g.view === "image")) { s.made = true; vFill(s, g); } });
@@ -2852,7 +2882,11 @@ async function vFill(s, f) {
       const box = el("div", "vfit"), i = el("img"); i.alt = f.name; i.draggable = false; vWait(s);
       i.onload = () => { box.append(i); s.replaceChildren(box); vZoom(s, box, true); }; i.onerror = () => vBad(s, f, T.vFail); i.src = f.url;
     } else if (f.view === "pdf" || f.view === "office") { vWait(s, f.view === "office" ? T.vConv : ""); await vPdf(s, f); }
-    else if (f.view === "html") { const n = el("iframe"); n.setAttribute("sandbox", "allow-scripts allow-popups"); n.title = f.name; n.src = f.url; s.replaceChildren(n); }
+    else if (f.view === "video" || f.view === "audio") {
+      const n = el(f.view), w = el("div", "vwait"); n.controls = true; n.preload = "metadata"; n.setAttribute("playsinline", ""); n.src = f.url + (f.view === "video" ? "#t=0.001" : "");
+      n.style.cssText = "max-width:100%;max-height:100%;" + (f.view === "audio" ? "width:min(100%,420px)" : ""); n.onerror = () => { if (s.isConnected) vBad(s, f, T.vFail); };
+      s.stop = () => { n.pause(); n.removeAttribute("src"); n.onerror = null; n.load(); }; w.append(n); s.replaceChildren(w);
+    } else if (f.view === "html") { const n = el("iframe"); n.setAttribute("sandbox", "allow-scripts allow-popups"); n.title = f.name; n.src = f.url; s.replaceChildren(n); }
     else if (f.view === "md" || f.view === "text") {
       vWait(s);
       const r = await fetch(f.url); if (!r.ok) throw new Error(r.status);

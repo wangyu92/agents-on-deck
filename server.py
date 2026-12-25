@@ -8,7 +8,7 @@ It merges three data sources.
 """
 import base64, glob, hashlib, hmac, io, json, os, re, secrets, shlex, shutil, subprocess, sys, threading, time, unicodedata, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # find sibling modules even under python -I
 import transcript  # noqa: E402
@@ -760,7 +760,7 @@ def _media_sig(sid, ref, day):
 
 
 def _media_url(sid, ref):
-    return "/api/media?id=%s&ref=%s&t=%s" % (sid, ref, _media_sig(sid, ref, time.time() // 86400))
+    return "/api/media?id=%s&ref=%s&t=%s" % (sid, ref, _media_sig(sid, unquote(ref), time.time() // 86400))
 
 
 def _pid_of(sid):
@@ -852,6 +852,28 @@ def save_file(stream, size, name):
 def _picture_path(name):
     path = os.path.join(UP_DIR, name)
     return path if _PIC_NAME.fullmatch(name) and os.path.isfile(path) else None
+
+
+_APP_NAME = re.compile(transcript.APP_NAME)
+
+
+def _sent_path(name):
+    """(path, own name) of something the user sent: an upload of the board, or "app/..." for one of the Claude app. Else None."""
+    if name.startswith("app/"):
+        path = os.path.join(HOME, ".claude", "uploads", name[4:])
+        ok = _APP_NAME.fullmatch(name[4:]) and os.path.isfile(path) and not os.path.islink(path)
+        return (path, name[4:].partition("/")[2][9:]) if ok else None
+    path = _picture_path(name)
+    return (path, name[33:] if _is_file(name) else name) if path else None
+
+
+def sent_info(name):
+    """What the page needs to open a file the user sent. The signed address is for this one file."""
+    got = _sent_path(name)
+    if not got:
+        return None
+    t = _media_type(got[1])
+    return {"name": got[1], "kind": t.split("/")[0], "type": t.split(";")[0], "view": _view(got[1]), "size": os.path.getsize(got[0]), "url": _media_url("sent", quote(name, safe=""))}
 
 
 def _clean_pictures():
@@ -2420,19 +2442,21 @@ class H(BaseHTTPRequestHandler):
             return self._send(403, "expired", "text/plain")
         fh = None
         try:
-            jp, pid = _find_jsonl(sid), _pid_of(sid)
-            got = transcript.media(jp, ref) if jp and pid else None
+            if sid == "sent":  # a file the user sent; the signature covers its name
+                got, sent = None, _sent_path(ref)
+            else:
+                jp, pid, sent = _find_jsonl(sid), _pid_of(sid), None
+                got = transcript.media(jp, ref) if jp and pid else None
             if got and got[0] == "data":
                 name, ctype, fh = "picture", got[1], io.BytesIO(base64.b64decode(got[2]))
                 if ctype not in ("image/png", "image/jpeg", "image/gif", "image/webp"):
                     ctype = "application/octet-stream"
                 name += {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}.get(ctype, "")
                 size = len(fh.getbuffer())
-            elif got:
-                real = _host_path(pid, got[1])
-                name = os.path.basename(got[1])
+            elif got or sent:
+                real, name = sent or (_host_path(pid, got[1]), os.path.basename(got[1]))
                 if real and os.path.isfile(real) and q.get("pdf") and _view(name) == "office":
-                    real, name = office_pdf(got[1], real), name + ".pdf"
+                    real, name = office_pdf(real if sent else got[1], real), name + ".pdf"
                     if not real:
                         return self._send(502, "convert", "text/plain")
                 if real and os.path.isfile(real):
@@ -2532,6 +2556,11 @@ class H(BaseHTTPRequestHandler):
                 return self._send(404, "not found", "text/plain")
             with open(pic, "rb") as fh:
                 self._send(200, fh.read(), "image/png" if pic.endswith("png") else "image/jpeg")
+        elif path.startswith("/api/sent/"):  # a file sent from the board or the Claude app: its kind, size and address
+            info = sent_info(unquote(path[len("/api/sent/"):]))
+            if not info:
+                return self._send(404, "not found", "text/plain")
+            self._send(200, json.dumps(info, ensure_ascii=False), "application/json; charset=utf-8")
         elif path == "/api/flow":  # the session as summarized request/result pairs, for the chat view
             from urllib.parse import parse_qs
             sid = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("id", [""])[0]
